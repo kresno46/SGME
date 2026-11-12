@@ -31,18 +31,21 @@ export function NewChatDialog({
   open,
   onClose,
   onStarted,
+  defaultSessionId = null,
 }: {
   open: boolean;
   onClose: () => void;
-  onStarted: (chatId: string) => void;
+  onStarted: (chatId: string, sessionId: string) => void;
+  /** Nomor yang sedang dibuka di inbox; dipilih lebih dulu selama pengguna belum memilih sendiri. */
+  defaultSessionId?: string | null;
 }) {
   const working = (useSessions().data ?? []).filter((s) => s.status === 'WORKING');
   const config = useWhatsappConfig().data;
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const q = useDebounce(query.trim(), 300);
-  const active =
-    sessionId && working.some((s) => s.id === sessionId) ? sessionId : (working[0]?.id ?? null);
+  const wanted = sessionId ?? defaultSessionId;
+  const active = wanted && working.some((s) => s.id === wanted) ? wanted : (working[0]?.id ?? null);
   const contacts = useContacts(active, q, open);
   const start = useStartChat();
 
@@ -53,7 +56,7 @@ export function NewChatDialog({
       {
         onSuccess: (chat) => {
           setQuery('');
-          onStarted(chat.id);
+          onStarted(chat.id, active);
         },
       },
     );

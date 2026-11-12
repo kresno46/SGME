@@ -19,13 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/common';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/overlays';
+import {} from '@/components/ui/overlays';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Input, Skeleton, Textarea } from '@/components/ui/primitives';
 import { useDebounce } from '@/hooks/use-debounce';
@@ -49,7 +43,41 @@ function Ticks({ status }: { status: WhatsappMessageDto['status'] }) {
   return null;
 }
 
-function Bubble({ m }: { m: WhatsappMessageDto }) {
+/**
+ * Teks di bawah gambar. Pesan gambar disimpan dengan baris penanda `[Lampiran: …]` (diikuti keterangan bila ada);
+ * karena gambarnya sendiri tampil, baris itu dibuang.
+ */
+const captionOf = (m: WhatsappMessageDto) =>
+  m.media ? m.body.replace(/^\[Lampiran: [^\]]*\]\n?/, '') : m.body;
+
+/** Pratinjau daftar chat: pesan gambar tanpa keterangan tertulis `[Lampiran: image/…]`, ditampilkan sebagai "Gambar". */
+function previewLabel(preview: string | null) {
+  if (!preview) return 'Belum ada pesan';
+  return /^\[Lampiran: image\/[^\]]*\]$/.test(preview) ? 'Gambar' : preview;
+}
+
+function MessageImage({ m, onLoad }: { m: WhatsappMessageDto; onLoad?: () => void }) {
+  const [failed, setFailed] = useState(false);
+  // Stiker WhatsApp berupa WebP tanpa keterangan: ditampilkan kecil, bukan sebesar foto.
+  const sticker = m.media?.mimetype === 'image/webp' && !captionOf(m).trim();
+  if (failed) return <p className="text-muted-foreground">[Gambar tidak bisa dimuat]</p>;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- diambil dari API dengan cookie sesi, bukan dari next/image
+    <img
+      src={`/api/whatsapp/messages/${m.id}/media`}
+      alt={sticker ? 'Stiker' : 'Gambar'}
+      loading="lazy"
+      onLoad={onLoad}
+      onError={() => setFailed(true)}
+      className={cn(
+        'mb-1 h-auto rounded-lg object-contain',
+        sticker ? 'max-h-36 max-w-36' : 'max-h-72 max-w-full',
+      )}
+    />
+  );
+}
+
+function Bubble({ m, onMediaLoad }: { m: WhatsappMessageDto; onMediaLoad?: () => void }) {
   const out = m.direction === 'OUTBOUND';
   return (
     <div className={cn('flex', out ? 'justify-end' : 'justify-start')}>
@@ -61,7 +89,10 @@ function Bubble({ m }: { m: WhatsappMessageDto }) {
             : 'rounded-bl-sm border bg-card',
         )}
       >
-        <p className="whitespace-pre-wrap break-words">{m.body}</p>
+        {m.media && <MessageImage m={m} onLoad={onMediaLoad} />}
+        {(!m.media || captionOf(m).trim()) && (
+          <p className="whitespace-pre-wrap break-words">{captionOf(m)}</p>
+        )}
         <p className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
           <span title={formatDateTime(m.sentAt)}>
             {new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(
@@ -151,8 +182,13 @@ function Thread({ chatId, onBack }: { chatId: string; onBack: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya saat jumlah belum dibaca berubah
   }, [chatId, unread]);
 
+  // Gambar menambah tinggi setelah dimuat. Selama pengguna berada di dasar thread, tetap di dasar; bila sedang
+  // membaca pesan lama, posisinya tidak ditarik.
+  const atEnd = useRef(true);
+  const scrollToEnd = () => bottom.current?.scrollIntoView({ block: 'end' });
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' });
+    atEnd.current = true;
+    scrollToEnd();
   }, [chatId, count]);
 
   if (thread.isLoading || !thread.data)
@@ -190,7 +226,13 @@ function Thread({ chatId, onBack }: { chatId: string; onBack: () => void }) {
           </p>
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-muted/30 p-4">
+      <div
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-muted/30 p-4"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        }}
+      >
         {messages.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted-foreground">
             {canReply
@@ -198,7 +240,15 @@ function Thread({ chatId, onBack }: { chatId: string; onBack: () => void }) {
               : 'Belum ada pesan.'}
           </p>
         ) : (
-          messages.map((m) => <Bubble key={m.id} m={m} />)
+          messages.map((m) => (
+            <Bubble
+              key={m.id}
+              m={m}
+              onMediaLoad={() => {
+                if (atEnd.current) scrollToEnd();
+              }}
+            />
+          ))
         )}
         <div ref={bottom} />
       </div>
@@ -215,7 +265,9 @@ const ALL_NUMBERS = 'all';
 
 export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
   const mySessions = useSessions().data ?? [];
-  const [numberFilter, setNumberFilter] = useState(ALL_NUMBERS);
+  const [pickedNumber, setNumberFilter] = useState<string | null>(null);
+  // Lebih dari satu nomor: tiap nomor punya daftar chat sendiri, dan nomor pertama dibuka lebih dulu.
+  const numberFilter = pickedNumber ?? (mySessions.length > 1 ? mySessions[0]!.id : ALL_NUMBERS);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -260,25 +312,31 @@ export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
             </Button>
           </div>
           {mySessions.length > 1 && (
-            <Select
-              value={numberFilter}
-              onValueChange={(v) => {
-                setNumberFilter(v);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger aria-label="Filter nomor WhatsApp">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_NUMBERS}>Semua nomor</SelectItem>
-                {mySessions.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Nomor WhatsApp">
+              {[
+                ...mySessions.map((s) => ({ id: s.id, label: s.label })),
+                { id: ALL_NUMBERS, label: 'Semua' },
+              ].map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  aria-pressed={numberFilter === n.id}
+                  onClick={() => {
+                    setNumberFilter(n.id);
+                    setSelected(null);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'max-w-full truncate rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                    numberFilter === n.id
+                      ? 'border-primary bg-primary/10 text-brand-text'
+                      : 'text-muted-foreground hover:bg-accent',
+                  )}
+                >
+                  {n.label}
+                </button>
+              ))}
+            </div>
           )}
           <button
             type="button"
@@ -345,7 +403,7 @@ export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
                       </span>
                       <span className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs text-muted-foreground">
-                          {c.lastMessagePreview ?? 'Belum ada pesan'}
+                          {previewLabel(c.lastMessagePreview)}
                         </span>
                         {c.unreadCount > 0 && (
                           <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">
@@ -406,9 +464,10 @@ export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
       <NewChatDialog
         open={newChatOpen}
         onClose={() => setNewChatOpen(false)}
-        onStarted={(id) => {
+        defaultSessionId={numberFilter === ALL_NUMBERS ? null : numberFilter}
+        onStarted={(id, sessionId) => {
           setNewChatOpen(false);
-          setNumberFilter(ALL_NUMBERS);
+          setNumberFilter(sessionId);
           setSearch('');
           setUnreadOnly(false);
           setPage(1);
