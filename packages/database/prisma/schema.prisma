@@ -923,11 +923,26 @@ model WhatsappMessage {
   sentAt DateTime @map("sent_at")
   createdAt DateTime @default(now()) @map("created_at")
   chat WhatsappChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  media WhatsappMessageMedia?
   @@unique([chatId, externalId])
   @@unique([chatId, clientMessageId])
   @@index([chatId, sentAt])
   @@index([status, createdAt])
   @@map("whatsapp_messages")
+}
+
+/// Gambar atau stiker dari pesan masuk/keluar-dari-ponsel, supaya tampil di chat. Tabel terpisah agar daftar pesan
+/// tidak memuat isi berkas. Ikut terhapus bersama pesannya.
+model WhatsappMessageMedia {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @unique @map("message_id") @db.Uuid
+  /// Tipe dari isi berkas (bukan dari WAHA): image/jpeg, image/png, image/webp, atau image/gif
+  mimetype  String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+  message   WhatsappMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  @@map("whatsapp_message_media")
 }
 
 enum WhatsappBroadcastStatus {
