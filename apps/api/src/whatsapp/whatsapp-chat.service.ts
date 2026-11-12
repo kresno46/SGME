@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -14,6 +15,7 @@ import {
 import { Prisma } from '@smge/database';
 import {
   PERMISSIONS,
+  detectImageMime,
   isOptOutMessage,
   normalizePhone,
   shortWhatsappMessageId,
@@ -52,17 +54,21 @@ const CHAT_INCLUDE = {
 
 type ChatRow = Prisma.WhatsappChatGetPayload<{ include: typeof CHAT_INCLUDE }>;
 
-const toMessage = (m: Prisma.WhatsappMessageGetPayload<object>): WhatsappMessageDto => ({
+const toMessage = (
+  m: Prisma.WhatsappMessageGetPayload<object> & { media?: { mimetype: string } | null },
+): WhatsappMessageDto => ({
   id: m.id,
   direction: m.direction,
   status: m.status,
   body: m.body,
   failureReason: m.failureReason,
   sentAt: m.sentAt.toISOString(),
+  media: m.media ? { mimetype: m.media.mimetype } : null,
 });
 
 @Injectable()
 export class WhatsappChatService {
+  private readonly logger = new Logger('WhatsappChat');
   private readonly limiter: SendLimiter;
 
   constructor(
@@ -177,6 +183,8 @@ export class WhatsappChatService {
       where: { chatId: id },
       orderBy: { sentAt: 'desc' },
       take: THREAD_LIMIT,
+      // Hanya tipenya: isi gambar diambil terpisah lewat media().
+      include: { media: { select: { mimetype: true } } },
     });
     const reason = await this.blockedReason(chat, user);
     return {
@@ -185,6 +193,16 @@ export class WhatsappChatService {
       canReply: reason === null,
       replyBlockedReason: reason,
     };
+  }
+
+  /** Isi gambar atau stiker sebuah pesan; hanya untuk yang boleh melihat chatnya (cakupan yang sama dengan chat). */
+  async media(messageId: string) {
+    const row = await this.prisma.whatsappMessageMedia.findFirst({
+      where: { messageId, message: { chat: ownerScope() } },
+      select: { mimetype: true, data: true },
+    });
+    if (!row) throw new NotFoundException('Gambar tidak ditemukan');
+    return row;
   }
 
   async markRead(user: RequestUser, id: string) {
@@ -520,6 +538,7 @@ export class WhatsappChatService {
     }
 
     const sent = await this.adopt(row.id, id, waId);
+    if (media?.kind === 'image') await this.keepImage(sent.id, media.data);
     await this.prisma.whatsappChat.update({
       where: { id },
       data: {
@@ -549,6 +568,24 @@ export class WhatsappChatService {
    * Menyimpan ID WhatsApp pada baris kiriman. Bila gema webhook sudah lebih dulu membuat baris dengan ID itu,
    * gema dibuang dan statusnya (mis. sudah DELIVERED) dibawa ke baris kita.
    */
+  /**
+   * Gambar yang kita kirim ikut disimpan agar tampil di chat (isi lampiran kirim terjadwal sendiri dihapus setelah
+   * selesai). Disimpan di baris yang dipertahankan, sesudah adopt(): gema WAHA bisa membuat baris sendiri yang lalu
+   * dihapus. Gagal menyimpan tidak boleh mengubah pesan yang sudah terkirim menjadi error.
+   */
+  private async keepImage(messageId: string, data: Buffer) {
+    const mimetype = detectImageMime(data);
+    if (!mimetype) return;
+    try {
+      await this.prisma.whatsappMessageMedia.createMany({
+        data: [{ messageId, mimetype, size: data.length, data }],
+        skipDuplicates: true,
+      });
+    } catch (err) {
+      this.logger.warn(`Gambar terkirim tidak disimpan: ${(err as Error).name}`);
+    }
+  }
+
   private async adopt(rowId: string, chatId: string, externalId: string) {
     try {
       return await this.prisma.whatsappMessage.update({

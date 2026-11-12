@@ -375,6 +375,21 @@ export class WhatsappController {
     return this.chats.thread(user, id);
   }
 
+  /** Gambar atau stiker pesan, dipakai langsung oleh <img> di dashboard (cookie sesi ikut terkirim). */
+  @Get('messages/:id/media')
+  @RequirePermissions(USE)
+  async media(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const { mimetype, data } = await this.chats.media(id);
+    res.setHeader('Content-Type', mimetype);
+    res.setHeader('Content-Length', String(data.length));
+    // Tipe dari isi berkas (JPEG/PNG/GIF/WebP) dan tidak boleh ditebak ulang browser; sandbox menutup skrip.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.end(data);
+  }
+
   @Post('chats/:id/read')
   @HttpCode(200)
   @RequirePermissions(USE)

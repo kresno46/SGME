@@ -1,4 +1,4 @@
-import { parseChats, parseContacts, parseMessageId } from './waha-gateway';
+import { parseChats, parseContacts, parseMessageId, wahaFilePath } from './waha-gateway';
 import { parseWahaMessage } from './whatsapp-ingest.service';
 
 /** Bentuk di bawah mengikuti respons NOWEB WAHA 2026.9.2 yang diamati langsung (nilainya sintetis). */
@@ -52,10 +52,31 @@ describe('respons store WAHA', () => {
         status: 'READ',
       },
     });
-    // Tanpa chat yang diketahui (jalur webhook), pesan keluar tanpa `to` memang tidak bisa dipetakan.
-    expect(parseWahaMessage(realMessage(true))).toEqual({
-      ok: false,
-      reason: 'chat_not_supported',
+    // Jalur webhook (tanpa chat yang diketahui): pesan yang diketik dari ponsel tidak punya `to`, chat diambil dari ID.
+    expect(parseWahaMessage(realMessage(true))).toMatchObject({
+      ok: true,
+      msg: { jid: '6281234567890@c.us', fromMe: true, externalId: '3EB0AAAABBBBCCCCDDDD' },
+    });
+    expect(
+      parseWahaMessage({
+        ...realMessage(true),
+        id: 'true_139062568587312@lid_3EB0AAAABBBBCCCCDDDD',
+        from: '139062568587312@lid',
+      }),
+    ).toMatchObject({ ok: true, msg: { jid: '139062568587312@lid', fromMe: true } });
+    // Grup dan ID yang tidak mengikuti bentuknya tetap diabaikan, dan `to` yang ada didahulukan.
+    for (const id of [
+      'true_120363000000@g.us_3EB0AAAABBBBCCCCDDDD_628111@c.us',
+      'true_abc',
+      'false_6281234567890@c.us_3EB0',
+    ])
+      expect(parseWahaMessage({ ...realMessage(true), id })).toEqual({
+        ok: false,
+        reason: 'chat_not_supported',
+      });
+    expect(parseWahaMessage({ ...realMessage(true), to: '6289990000000@c.us' })).toMatchObject({
+      ok: true,
+      msg: { jid: '6289990000000@c.us' },
     });
     const inn = parseWahaMessage(realMessage(false), '6281234567890@c.us');
     expect(inn).toMatchObject({ ok: true, msg: { fromMe: false, status: 'RECEIVED' } });
@@ -112,5 +133,27 @@ describe('respons store WAHA', () => {
       },
     ]);
     expect(savedFirst).toMatchObject([{ name: 'Budi Tersimpan', saved: true }]);
+  });
+});
+
+describe('wahaFilePath', () => {
+  it('hanya path file milik sesi itu; host dan query dibuang', () => {
+    expect(wahaFilePath('http://localhost:3000/api/files/default/ABC.webp', 'default')).toBe(
+      '/api/files/default/ABC.webp',
+    );
+    expect(wahaFilePath('http://evil.example/api/files/default/A.jpg?x=1#y', 'default')).toBe(
+      '/api/files/default/A.jpg',
+    );
+  });
+
+  it.each([
+    ['sesi lain', 'http://localhost:3000/api/files/lain/A.jpg'],
+    ['path lain di WAHA', 'http://localhost:3000/api/sessions/default'],
+    ['traversal', 'http://localhost:3000/api/files/default/..%2F..%2Fsecret'],
+    ['subfolder', 'http://localhost:3000/api/files/default/a/b.jpg'],
+    ['bukan URL', 'api/files/default/A.jpg'],
+    ['kosong', ''],
+  ])('menolak %s', (_n, url) => {
+    expect(wahaFilePath(url, 'default')).toBeNull();
   });
 });

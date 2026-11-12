@@ -35,6 +35,10 @@ class FakeWaha implements WahaGateway {
   contacts: Array<Omit<WahaContact, 'saved'> & { saved?: boolean }> = [];
   contactsAvailable = true;
   unregistered = new Set<string>();
+  /** Isi berkas media menurut `media.url`; `mediaFails` membuat unduhan gagal seperti WAHA tak terjangkau */
+  files = new Map<string, Buffer>();
+  downloads: string[] = [];
+  mediaFails = false;
   chats: WahaChatSummary[] = [];
   history: Record<string, unknown[]> = {};
   storeEnabled = true;
@@ -97,6 +101,12 @@ class FakeWaha implements WahaGateway {
     }
     this.sent.push({ session, chatId, text });
     return `3EB0FAKE${++this.seq}`;
+  }
+  async downloadMedia(_session: string, url: string, maxBytes: number) {
+    this.downloads.push(url);
+    if (this.mediaFails) throw new WahaError('unreachable');
+    const bytes = this.files.get(url);
+    return bytes && bytes.length <= maxBytes ? bytes : null;
   }
   async sendMedia(
     session: string,
@@ -208,6 +218,9 @@ describe('WhatsApp (WAHA)', () => {
     waha.contacts = [];
     waha.contactsAvailable = true;
     waha.unregistered = new Set();
+    waha.files = new Map();
+    waha.downloads = [];
+    waha.mediaFails = false;
     waha.chats = [];
     waha.history = {};
     waha.storeEnabled = true;
@@ -562,6 +575,114 @@ describe('WhatsApp (WAHA)', () => {
       expect(bad.status).toBe(422);
     });
 
+    describe('gambar dan stiker', () => {
+      const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')]);
+      const url = (file: string) => `http://localhost:3000/api/files/${sessionName}/${file}`;
+      const media = (id: string, file: string, mimetype: string, extra: object = {}) =>
+        inbound(id, '', { hasMedia: true, media: { mimetype, url: url(file) }, ...extra });
+      const thread = async (who: Session = operator) =>
+        (
+          await who.agent
+            .get(`/api/whatsapp/chats/${(await prisma.whatsappChat.findFirstOrThrow()).id}`)
+            .expect(200)
+        ).body;
+
+      it('stiker masuk disimpan, tampil di thread, dan diambil lewat endpoint dengan header aman', async () => {
+        await linkOperator();
+        waha.files.set(url('S1.webp'), WEBP);
+        expect((await hook('message', media('S1', 'S1.webp', 'image/webp'))).body.status).toBe(
+          'created',
+        );
+        const msg = (await thread()).messages[0];
+        expect(msg).toMatchObject({
+          body: '[Lampiran: image/webp]',
+          media: { mimetype: 'image/webp' },
+        });
+        expect(msg.media).not.toHaveProperty('data');
+
+        const res = await operator.agent
+          .get(`/api/whatsapp/messages/${msg.id}/media`)
+          .buffer(true)
+          .parse((r, done) => {
+            const chunks: Buffer[] = [];
+            r.on('data', (c: Buffer) => chunks.push(c));
+            r.on('end', () => done(null, Buffer.concat(chunks)));
+          })
+          .expect(200);
+        expect(res.headers['content-type']).toBe('image/webp');
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
+        expect(res.headers['content-security-policy']).toContain('sandbox');
+        expect(res.headers['cache-control']).toMatch(/^private/);
+        expect(res.body.equals(WEBP)).toBe(true);
+
+        // Cakupan sama dengan chat: pengguna lain 404, Super Admin boleh melihat.
+        const admin = await loginAs(app, 'ADMIN');
+        await admin.agent.get(`/api/whatsapp/messages/${msg.id}/media`).expect(404);
+        const root = await loginAs(app, 'SUPER_ADMIN');
+        await root.agent.get(`/api/whatsapp/messages/${msg.id}/media`).expect(200);
+      });
+
+      it('pesan tanpa gambar punya media null, dan id tanpa media atau milik orang lain 404', async () => {
+        await linkOperator();
+        await hook('message', inbound('T1', 'halo biasa'));
+        expect((await thread()).messages[0].media).toBeNull();
+        const id = (await prisma.whatsappMessage.findFirstOrThrow()).id;
+        await operator.agent.get(`/api/whatsapp/messages/${id}/media`).expect(404);
+        await operator.agent.get('/api/whatsapp/messages/not-a-uuid/media').expect(400);
+        const viewer = await loginAs(app, 'VIEWER');
+        await viewer.agent.get(`/api/whatsapp/messages/${id}/media`).expect(403);
+      });
+
+      it('tipe diputuskan dari isi berkas: SVG/PDF yang diklaim gambar tidak disimpan, pesannya tetap masuk', async () => {
+        await linkOperator();
+        waha.files.set(url('X1.png'), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+        waha.files.set(url('X2.png'), Buffer.from('%PDF-1.7'));
+        for (const [id, file] of [
+          ['X1', 'X1.png'],
+          ['X2', 'X2.png'],
+        ])
+          expect((await hook('message', media(id, file, 'image/png'))).body.status).toBe('created');
+        expect(await prisma.whatsappMessage.count()).toBe(2);
+        expect(await prisma.whatsappMessageMedia.count()).toBe(0);
+      });
+
+      it('gagal mengunduh, berkas hilang, terlalu besar, atau bukan gambar: webhook tetap sukses tanpa media', async () => {
+        await linkOperator();
+        waha.mediaFails = true;
+        waha.files.set(url('F1.webp'), WEBP);
+        expect((await hook('message', media('F1', 'F1.webp', 'image/webp'))).body.status).toBe(
+          'created',
+        );
+        waha.mediaFails = false;
+        expect((await hook('message', media('F2', 'F2.webp', 'image/webp'))).body.status).toBe(
+          'created',
+        );
+        waha.files.set(url('F3.jpg'), Buffer.alloc(5 * 1024 * 1024 + 1, 0xff));
+        await hook('message', media('F3', 'F3.jpg', 'image/jpeg'));
+        const v = await hook(
+          'message',
+          inbound('F4', '', {
+            hasMedia: true,
+            media: { mimetype: 'video/mp4', url: url('F4.mp4') },
+          }),
+        );
+        expect(v.body.status).toBe('created');
+        expect(waha.downloads).not.toContain(url('F4.mp4'));
+        expect(await prisma.whatsappMessage.count()).toBe(4);
+        expect(await prisma.whatsappMessageMedia.count()).toBe(0);
+      });
+
+      it('pesan ganda (webhook diulang) tidak menggandakan media, dan menghapus chat ikut menghapus media', async () => {
+        await linkOperator();
+        waha.files.set(url('D1.webp'), WEBP);
+        await hook('message', media('D1', 'D1.webp', 'image/webp'));
+        await hook('message.any', media('D1', 'D1.webp', 'image/webp'));
+        expect(await prisma.whatsappMessageMedia.count()).toBe(1);
+        await prisma.whatsappChat.deleteMany();
+        expect(await prisma.whatsappMessageMedia.count()).toBe(0);
+      });
+    });
+
     it('pesan yang diketik di ponsel (fromMe) menjadi pesan keluar tanpa menambah belum dibaca', async () => {
       await hook('message', {
         id: `true_${CUSTOMER}_PH1`,
@@ -575,6 +696,23 @@ describe('WhatsApp (WAHA)', () => {
       const msg = await prisma.whatsappMessage.findFirstOrThrow();
       expect(msg).toMatchObject({ direction: 'OUTBOUND', status: 'DELIVERED', externalId: 'PH1' });
       expect((await prisma.whatsappChat.findFirstOrThrow()).unreadCount).toBe(0);
+    });
+
+    it('pesan dari ponsel tanpa field `to` (message.any) tetap masuk ke chat yang benar tanpa sinkron riwayat', async () => {
+      await hook('message.any', {
+        id: `true_${CUSTOMER}_PH2`,
+        timestamp: Math.floor(Date.now() / 1000),
+        from: CUSTOMER,
+        fromMe: true,
+        body: 'Dibalas dari ponsel tanpa to',
+        ack: 1,
+      });
+      const chats = await prisma.whatsappChat.findMany({ include: { messages: true } });
+      expect(chats).toHaveLength(1);
+      expect(chats[0]).toMatchObject({ chatId: CUSTOMER, unreadCount: 0 });
+      expect(chats[0].messages).toMatchObject([
+        { direction: 'OUTBOUND', externalId: 'PH2', body: 'Dibalas dari ponsel tanpa to' },
+      ]);
     });
 
     it('status pengiriman hanya maju lewat message.ack', async () => {
@@ -890,6 +1028,27 @@ describe('WhatsApp (WAHA)', () => {
       const res = await start(n.id, '081234567890').expect(200);
       expect(res.body.id).toBe(lid.id);
       expect(await prisma.whatsappChat.count()).toBe(1);
+    });
+
+    it('balasan @lid masuk ke chat yang kita mulai lewat nomor, dengan nama profil pelanggan', async () => {
+      const n = await linkOperator();
+      const started = await start(n.id, '081234567890', 'Budi').expect(200);
+      await hook(
+        'message',
+        inbound('L2', 'balasan dari lid', {
+          from: '123456789012345@lid',
+          _data: { pushName: 'Budi Santoso', key: { remoteJidAlt: CUSTOMER } },
+        }),
+      );
+      const chats = await prisma.whatsappChat.findMany({ include: { messages: true } });
+      expect(chats).toHaveLength(1);
+      expect(chats[0]).toMatchObject({
+        id: started.body.id,
+        chatId: CUSTOMER,
+        contactName: 'Budi Santoso',
+        unreadCount: 1,
+      });
+      expect(chats[0].messages.map((m) => m.body)).toContain('balasan dari lid');
     });
 
     it('menolak nomor yang tidak terdaftar di WhatsApp, tanpa membuat chat', async () => {
@@ -1858,6 +2017,20 @@ describe('WhatsApp (WAHA)', () => {
           // Percakapan menunjukkan ada lampiran.
           const msgs = await prisma.whatsappMessage.findMany({ where: { direction: 'OUTBOUND' } });
           expect(msgs.every((m) => m.body.startsWith('[Lampiran: foto-promo.jpg]\n'))).toBe(true);
+          // Gambar yang terkirim tetap tampil di chat walau isi lampirannya sudah dihapus; satu salinan per pesan.
+          const kept = await prisma.whatsappMessageMedia.findMany();
+          expect(kept.map((k) => [k.mimetype, k.size]).sort()).toEqual([
+            ['image/jpeg', JPEG.length],
+            ['image/jpeg', JPEG.length],
+          ]);
+          expect(new Set(kept.map((k) => k.messageId))).toEqual(new Set(msgs.map((m) => m.id)));
+          expect(Buffer.from(kept[0].data).equals(JPEG)).toBe(true);
+          const chat = await prisma.whatsappChat.findFirstOrThrow({
+            where: { id: msgs[0].chatId },
+          });
+          const thread = (await operator.agent.get(`/api/whatsapp/chats/${chat.id}`).expect(200))
+            .body;
+          expect(thread.messages[0].media).toEqual({ mimetype: 'image/jpeg' });
           const list = (await operator.agent.get('/api/whatsapp/broadcasts').expect(200)).body;
           expect(list[0].attachment).toMatchObject({ filename: 'foto-promo.jpg' });
           const audit = await prisma.auditLog.findMany({
@@ -1876,6 +2049,8 @@ describe('WhatsApp (WAHA)', () => {
             mimetype: 'application/pdf',
             filename: 'katalog.pdf',
           });
+          // Hanya gambar yang disimpan untuk tampilan; dokumen tidak.
+          expect(await prisma.whatsappMessageMedia.count()).toBe(0);
         });
 
         it('lampiran milik orang lain, sudah dipakai, atau tidak ada ditolak tanpa membuat pengiriman; caption maks. 1024', async () => {

@@ -8,7 +8,13 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma } from '@smge/database';
-import { isExplicitOptOut, phoneFromJid, shortWhatsappMessageId } from '@smge/shared';
+import {
+  detectImageMime,
+  isExplicitOptOut,
+  phoneFromJid,
+  shortWhatsappMessageId,
+  WHATSAPP_MEDIA_MAX_BYTES,
+} from '@smge/shared';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { DncService } from '../leads/dnc.service';
@@ -19,6 +25,8 @@ import { WhatsappSessionService } from './whatsapp-session.service';
 
 const INVALID = 'Kredensial WAHA tidak valid.';
 const DIRECT_CHAT = /@(c\.us|lid)$/;
+/** Chat 1:1 di dalam ID pesan keluar: `true_6281234567890@c.us_3EB0…` atau `true_123…@lid_3EB0…`. */
+const ID_CHAT = /^true_(\d+@(?:c\.us|lid))_/;
 const MAX_BODY = 5000;
 /** Di atas ini dianggap milidetik (1e11 detik = tahun 5138). */
 const MS_THRESHOLD = 100_000_000_000;
@@ -41,7 +49,7 @@ const messagePayload = z.object({
   hasMedia: z.boolean().default(false),
   // Payload nyata bisa membawa tipe tak terduga di sini: lampiran dilewati, pesannya tetap masuk.
   media: z
-    .object({ mimetype: z.string().max(255).nullish() })
+    .object({ mimetype: z.string().max(255).nullish(), url: z.string().max(2000).nullish() })
     .nullish()
     .catch(null),
   ack: z.number().nullish().catch(null),
@@ -89,6 +97,8 @@ export interface ParsedWahaMessage {
   sentAt: Date;
   status: Status;
   pushName: string | null;
+  /** Alamat berkas gambar di WAHA bila pesan membawa gambar atau stiker; null untuk selain itu */
+  mediaUrl: string | null;
 }
 
 export type ParseResult =
@@ -103,8 +113,9 @@ export function parseWahaMessage(raw: unknown, chatJid?: string): ParseResult {
   const parsed = messagePayload.safeParse(raw);
   if (!parsed.success) return { ok: false, reason: 'invalid' };
   const m = parsed.data;
-  // Pesan dari store WAHA tidak membawa `to`; untuk riwayat, chat tujuannya sudah diketahui dari daftar chat.
-  const jid = chatJid ?? (m.fromMe ? m.to : m.from);
+  // Pesan keluar yang diketik dari ponsel tidak membawa `to` (dan `from` belum tentu chat lawan bicara), tetapi ID
+  // pesannya `true_<chat>_<id>`: tanpa cadangan ini pesan itu diabaikan dan baru muncul setelah sinkron riwayat.
+  const jid = chatJid ?? (m.fromMe ? (m.to ?? m.id.match(ID_CHAT)?.[1]) : m.from);
   if (!jid || !DIRECT_CHAT.test(jid)) return { ok: false, reason: 'chat_not_supported' };
   const text = (m.body ?? '').trim();
   const body = text
@@ -126,6 +137,8 @@ export function parseWahaMessage(raw: unknown, chatJid?: string): ParseResult {
       sentAt,
       status: m.fromMe ? (statusFromAck(m.ack) ?? 'SENT') : 'RECEIVED',
       pushName: (m._data?.pushName || m._data?.notifyName || '').trim() || null,
+      mediaUrl:
+        m.hasMedia && m.media?.mimetype?.startsWith('image/') ? (m.media.url ?? null) : null,
     },
   };
 }
@@ -210,7 +223,7 @@ export class WhatsappIngestService {
         throw new UnprocessableEntityException('Payload WAHA tidak sesuai kontrak.');
       return this.ignored(r.reason);
     }
-    const { jid, altJid, externalId, fromMe, body, sentAt, status, pushName } = r.msg;
+    const { jid, altJid, externalId, fromMe, body, sentAt, status, pushName, mediaUrl } = r.msg;
     const chat = await this.ensureChat(session, jid, altJid);
     // Sebelum pesan disimpan: bila gagal, webhook 500 dan WAHA mengulang; setelah disimpan, ulangan dianggap
     // duplikat dan permintaan berhenti ini hilang. addFromOptOut idempoten, jadi event ganda tidak masalah.
@@ -221,8 +234,10 @@ export class WhatsappIngestService {
       Date.now() - sentAt.getTime() < OPT_OUT_MAX_AGE_MS
     )
       await this.dnc.addFromOptOut(session.userId, chat.contactPhone, 'WhatsApp');
+    let saved: { id: string };
     try {
-      await this.prisma.whatsappMessage.create({
+      saved = await this.prisma.whatsappMessage.create({
+        select: { id: true },
         data: {
           chatId: chat.id,
           externalId,
@@ -250,7 +265,24 @@ export class WhatsappIngestService {
         ...(!fromMe && pushName ? { contactName: pushName } : {}),
       },
     });
+    await this.saveMedia(session.sessionName, saved.id, mediaUrl);
     return { ok: true, status: 'created' };
+  }
+
+  /** Gambar atau stiker disimpan supaya tampil di chat. Gagal tidak menggagalkan webhook: pesannya sudah tersimpan. */
+  private async saveMedia(sessionName: string, messageId: string, url: string | null) {
+    if (!url || !this.gateway) return;
+    try {
+      const data = await this.gateway.downloadMedia(sessionName, url, WHATSAPP_MEDIA_MAX_BYTES);
+      // Tipe dari isi berkas, bukan dari klaim WAHA.
+      const mimetype = data && detectImageMime(data);
+      if (!data || !mimetype) return;
+      await this.prisma.whatsappMessageMedia.create({
+        data: { messageId, mimetype, size: data.length, data },
+      });
+    } catch (err) {
+      this.logger.warn(`Media pesan tidak disimpan: ${(err as Error).name}`);
+    }
   }
 
   /** Chat untuk sebuah JID pada satu nomor: dipakai ulang bila ada, dibuat bila belum (aman terhadap balapan). */
@@ -271,6 +303,17 @@ export class WhatsappIngestService {
             data: { contactPhone: phone },
           })
         : existing;
+    }
+    if (phone) {
+      // Kita menulis lewat @c.us, balasannya datang lewat @lid: orang yang sama tetap satu chat.
+      const sameContact = await this.prisma.whatsappChat.findFirst({
+        where: {
+          sessionId: session.id,
+          OR: [{ chatId: `${phone}@c.us` }, { contactPhone: phone }],
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (sameContact) return sameContact;
     }
     try {
       return await this.prisma.whatsappChat.create({

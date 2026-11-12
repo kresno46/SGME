@@ -58,6 +58,12 @@ export interface WahaGateway {
   /** Kirim gambar/dokumen dengan `caption`. Mengembalikan ID pesan dari WAHA. */
   sendMedia(session: string, chatId: string, media: WahaMedia, caption: string): Promise<string>;
   sendSeen(session: string, chatId: string): Promise<void>;
+  /**
+   * Isi berkas media dari `media.url` pada payload pesan. Hanya path `/api/files/<sesi>/<berkas>` yang dipakai, dan
+   * alamat server selalu dari konfigurasi: host di payload (mis. `localhost:3000`) tidak pernah dihubungi.
+   * Mengembalikan null bila URL tidak sesuai, berkas tidak ada, atau melebihi `maxBytes`.
+   */
+  downloadMedia(session: string, url: string, maxBytes: number): Promise<Buffer | null>;
   /** Digit nomor untuk sebuah LID, atau null bila WAHA tidak mengetahuinya. */
   resolveLid(session: string, lid: string): Promise<string | null>;
   /**
@@ -99,6 +105,20 @@ async function readCapped(res: Response, max: number): Promise<Buffer> {
     chunks.push(Buffer.from(chunk));
   }
   return Buffer.concat(chunks);
+}
+
+const FILE_PATH = /^\/api\/files\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,200})$/;
+
+/** Path file media WAHA dari `media.url`, hanya bila milik sesi ini; selain itu null (host dan query dibuang). */
+export function wahaFilePath(url: string, session: string): string | null {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  const m = FILE_PATH.exec(pathname);
+  return m && m[1] === session ? pathname : null;
 }
 
 function parseSession(raw: unknown): WahaSessionInfo {
@@ -263,6 +283,21 @@ export class HttpWahaGateway implements WahaGateway {
     const id = parseMessageId(this.json(raw));
     if (!id) throw new WahaError('response_without_message_id');
     return id;
+  }
+
+  async downloadMedia(session: string, url: string, maxBytes: number) {
+    const path = wahaFilePath(url, session);
+    if (!path) return null;
+    try {
+      const { status, raw } = await this.call('GET', path, { maxBytes, timeoutMs: 15_000 });
+      if (status === 404) return null;
+      if (status !== 200) throw new WahaError(`http_${status}`);
+      return raw;
+    } catch (e) {
+      // Berkas lebih besar dari batas bukan kegagalan: pesannya tetap masuk sebagai penanda.
+      if (e instanceof WahaError && e.code === 'response_too_large') return null;
+      throw e;
+    }
   }
 
   async sendSeen(session: string, chatId: string) {
