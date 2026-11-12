@@ -72,6 +72,33 @@ webhook lewat environment container WAHA dengan:
 WAHA_WEBHOOK_MASTER_SECRET=... node infrastructure/scripts/waha-webhook-secret.mjs default http://api:4000/api/webhooks/waha
 ```
 
+## Gambar dan stiker di chat
+
+Pesan masuk (dan pesan yang diketik dari ponsel) yang berisi **gambar atau stiker** tampil di chat, tidak lagi hanya
+`[Lampiran: image/webp]`.
+
+- **Alur:** webhook membawa `media.url` dari WAHA (`http://localhost:3000/api/files/<sesi>/<berkas>`). API mengunduh
+  berkas itu dari server WAHA yang dikonfigurasi (`WAHA_BASE_URL`) dengan kunci API; host di payload **tidak pernah
+  dihubungi**, dan hanya path `/api/files/<sesi ini>/<berkas>` yang diterima. Tanpa itu pesan tetap masuk sebagai penanda.
+- **Yang disimpan:** hanya JPEG, PNG, GIF, dan WebP (stiker WhatsApp = WebP), maks. 5 MB. Tipe ditentukan dari **isi**
+  berkas, bukan klaim WAHA, jadi SVG atau berkas lain yang mengaku gambar tidak disimpan. Video, suara, dan dokumen
+  tidak diunduh.
+- **Penyimpanan:** tabel `whatsapp_message_media` (BYTEA), terpisah dari pesan supaya daftar pesan tidak memuat isi
+  berkas. Ikut terhapus bersama pesan dan chat-nya. Pesan yang gambarnya gagal diunduh (WAHA mati, berkas hilang)
+  tetap tersimpan sebagai penanda, dan webhook tetap dijawab sukses.
+- **Akses:** `GET /whatsapp/messages/:id/media`, dengan cakupan yang sama dengan chat (pemilik nomor; Super Admin
+  melihat semua). Respons memakai `X-Content-Type-Options: nosniff` dan CSP `sandbox`, `Cache-Control: private`.
+- **Privasi:** foto dan stiker pelanggan sekarang ikut tersimpan di database SMGE dan terlihat oleh pemilik nomor dan
+  **Super Admin**. Tidak ada masa simpan otomatis; hapus chat untuk menghapusnya.
+- **Gambar yang dikirim dari SMGE** (kirim terjadwal) juga tampil: setelah terkirim, salinan gambarnya disimpan di
+  pesan itu. Hanya gambar (JPEG), bukan PDF. Isi lampiran kirim terjadwal sendiri tetap dihapus begitu pengiriman
+  selesai; yang tinggal adalah **satu salinan per pesan**, jadi 100 penerima dengan gambar 5 MB berarti sampai 500 MB di
+  database (gambar biasa jauh lebih kecil). Pertimbangkan ini sebelum mengirim gambar besar ke banyak penerima.
+- **Tidak mencakup:** gambar dari **riwayat yang diimpor** (sinkronisasi memakai `downloadMedia=false`) tetap berupa
+  penanda.
+- Di dashboard, stiker (WebP tanpa keterangan) tampil kecil, foto tampil sampai tinggi 288 px, dan daftar chat menulis
+  "Gambar" untuk pesan gambar tanpa keterangan.
+
 ## Memulai chat duluan
 
 Tombol **Chat baru** di inbox membuka satu kolom: ketik nama untuk mencari di **kontak ponsel**, atau ketik **nomor
@@ -111,7 +138,7 @@ mengimpor riwayat chat 1:1 dari ponsel supaya konteks percakapan sebelumnya ikut
   **Sinkronkan sekarang** di kartu nomor menjalankannya segera.
 - **Batas:** hanya chat 1:1 dengan pesan dalam `WAHA_HISTORY_DAYS` (default 30) terakhir, paling banyak
   `WAHA_HISTORY_MAX_CHATS` (200) chat dan `WAHA_HISTORY_MESSAGES_PER_CHAT` (50) pesan per chat. Grup, status, dan
-  channel tidak diimpor. Lampiran hanya berupa penanda `[Lampiran: …]`.
+  channel tidak diimpor. Lampiran dari riwayat hanya berupa penanda `[Lampiran: …]` (gambarnya tidak diunduh).
 - **Aman diulang:** pesan yang sama (ID WhatsApp) tidak digandakan, termasuk terhadap webhook dan balasan dari SMGE.
   Riwayat **tidak menambah "belum dibaca"** dan tidak memakai jatah chat baru per hari. Chat yang sudah lebih baru dan
   nama kontak yang sudah ada tidak ditimpa.
@@ -167,9 +194,13 @@ dashboard bersama-sama:
 **Lampiran:** tombol _Lampirkan gambar atau PDF_ di dialog menambahkan satu berkas ke seluruh pengiriman; pesan menjadi
 keterangan (caption) di bawahnya.
 
-- **Tipe:** JPEG (maks. 5 MB) dan PDF (maks. 10 MB). Tipe dikenali dari **isi** berkas, bukan nama atau tipe kiriman
-  klien: PNG yang dinamai `.jpg` ditolak, dan ekstensi nama dipaksa sesuai isi. PNG, WebP, dan GIF tidak didukung
-  karena WAHA mewajibkan JPEG untuk gambar dan tidak mengonversinya; ubah ke JPEG dulu.
+- **Tipe:** gambar apa saja yang bisa dibaca browser (JPEG, PNG, WebP, GIF, dll.) dan PDF. Server hanya menerima
+  **JPEG** (maks. 5 MB) dan **PDF** (maks. 10 MB), karena WAHA mewajibkan JPEG untuk gambar dan tidak
+  mengonversinya. Karena itu **dashboard mengubah gambar non-JPEG ke JPEG di browser** sebelum diunggah: transparansi
+  jadi latar putih, GIF animasi hanya bingkai pertama, sisi terpanjang maks. 2560 px, dan kualitas diturunkan bertahap
+  (0,9 sampai 0,6) sampai hasilnya muat 5 MB. Berkas pilihan maks. 10 MB; JPEG asli lebih dari 5 MB ditolak. Format yang
+  tidak bisa dibaca browser (mis. HEIC di Chrome) ditolak dengan pesan. Klien API lain tetap harus mengirim JPEG atau
+  PDF: tipe dikenali dari **isi** berkas, bukan nama atau tipe kiriman klien, jadi PNG yang dinamai `.jpg` ditolak server.
 - **Caption maksimal 1024 karakter** (setelah variabel dirender) bila ada lampiran; tanpa lampiran tetap 4096.
 - **Alur:** berkas diunggah dulu (`POST /whatsapp/broadcasts/attachments`) dan disimpan sementara di database, lalu
   dikaitkan lewat `attachmentId` saat pengiriman dibuat. Satu lampiran tertunda per pengguna: unggahan baru membuang
@@ -236,7 +267,7 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
   tanda tangan salah, atau kunci tak dikenal: 401 dengan pesan yang sama. Pemilik chat selalu dari baris sesi di
   database, tidak pernah dari body.
 - **Hanya chat 1:1** (`@c.us`, `@lid`). Grup, status, broadcast, dan channel diabaikan. Lampiran disimpan sebagai
-  penanda `[Lampiran: <mimetype>]`; berkasnya tidak diunduh.
+  penanda `[Lampiran: <mimetype>]`; hanya gambar dan stiker yang berkasnya diunduh (lihat _Gambar dan stiker di chat_).
 - **Idempotensi.** Event yang sama tidak menggandakan pesan; gema pesan yang dikirim dari SMGE diadopsi.
   Mengirim ulang dengan `clientMessageId` yang sama tidak mengirim dua kali.
 - **Tulis dulu, kirim kemudian.** Pesan keluar disimpan `SENDING` sebelum memanggil WAHA. Yang macet lebih dari
@@ -296,7 +327,7 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
 
 ## Keterbatasan
 
-- Chat biasa teks saja. Lampiran hanya untuk kirim terjadwal; lampiran masuk, lampiran saat membalas, balasan-kutipan, dan indikator mengetik belum ada.
+- Chat menampilkan teks, gambar, dan stiker. Video, suara, dokumen, dan lokasi tetap penanda `[Lampiran: …]`. Mengirim lampiran saat membalas, balasan-kutipan, dan indikator mengetik belum ada. Lampiran hanya untuk kirim terjadwal.
 - Memulai chat satu per satu dari kontak ponsel atau nomor yang diketik; belum ada pemilihan dari prospek CRM.
 - Bentuk respons kontak WAHA (`/api/contacts/all`) mengikuti dokumentasi dan diuji dengan server tiruan; endpoint
   asli baru terverifikasi menolak (400) saat store mati. Cek `/api/contacts/check-exists` terverifikasi pada WAHA asli.
