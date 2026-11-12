@@ -2,6 +2,7 @@
 
 import {
   BROADCAST_ATTACHMENT_MAX_BYTES,
+  BROADCAST_ATTACHMENT_TYPES,
   WHATSAPP_BROADCAST_MAX_MESSAGE,
   WHATSAPP_CAPTION_MAX_LENGTH,
   WHATSAPP_CHECK_BATCH,
@@ -423,9 +424,46 @@ function NumberCheck({
   );
 }
 
+const IMAGE_MAX_BYTES = BROADCAST_ATTACHMENT_TYPES['image/jpeg'].maxBytes;
+const IMAGE_MAX_SIDE = 2560;
+
 /**
- * Satu lampiran JPEG atau PDF yang dikirim bersama pesan (pesan menjadi caption). Berkas diunggah ke server begitu
- * dipilih; "Hapus" hanya melepasnya dari form, dan sisa unggahan dibersihkan server.
+ * Gambar selain JPEG (PNG, WebP, GIF, dll. yang bisa dibaca browser) diubah ke JPEG di sini, karena WAHA tidak
+ * mengonversi dan server hanya menerima JPEG. Transparansi jadi latar putih; GIF animasi hanya bingkai pertama.
+ * Hasil harus muat di batas JPEG: kualitas diturunkan bertahap, sisi terpanjang dibatasi IMAGE_MAX_SIDE.
+ */
+async function imageToJpeg(file: File): Promise<File> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('Gambar ini tidak bisa dibaca browser. Coba JPEG atau PNG.');
+  }
+  const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Browser tidak bisa mengonversi gambar ini.');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  for (const quality of [0.9, 0.8, 0.7, 0.6]) {
+    const blob = await new Promise<Blob | null>((done) =>
+      canvas.toBlob(done, 'image/jpeg', quality),
+    );
+    if (blob && blob.size <= IMAGE_MAX_BYTES)
+      return new File([blob], `${file.name.replace(/\.[^.]*$/, '') || 'gambar'}.jpg`, {
+        type: 'image/jpeg',
+      });
+  }
+  throw new Error(`Gambar masih lebih dari ${formatSize(IMAGE_MAX_BYTES)} setelah dikonversi.`);
+}
+
+/**
+ * Satu lampiran (gambar apa saja atau PDF) yang dikirim bersama pesan (pesan menjadi caption). Berkas diunggah ke
+ * server begitu dipilih; "Hapus" hanya melepasnya dari form, dan sisa unggahan dibersihkan server.
  */
 function AttachmentPicker({
   attachment,
@@ -441,15 +479,21 @@ function AttachmentPicker({
   const onFile = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    if (file.size > BROADCAST_ATTACHMENT_MAX_BYTES) {
-      setError('Berkas terlalu besar. Gambar maks. 5 MB, PDF maks. 10 MB.');
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const isJpeg = file.type === 'image/jpeg';
+    // Sebelum konversi, berkas yang dipilih boleh sampai batas terbesar; hasil JPEG tetap dibatasi 5 MB.
+    if (file.size > BROADCAST_ATTACHMENT_MAX_BYTES || (isJpeg && file.size > IMAGE_MAX_BYTES)) {
+      setError(
+        'Berkas terlalu besar. Gambar maks. 5 MB (selain JPEG maks. 10 MB), PDF maks. 10 MB.',
+      );
       if (input.current) input.current.value = '';
       return;
     }
     setBusy(true);
     try {
+      const upload = isPdf || isJpeg ? file : await imageToJpeg(file);
       const form = new FormData();
-      form.append('file', file);
+      form.append('file', upload);
       onChange(await api.upload<WhatsappAttachmentDto>('/whatsapp/broadcasts/attachments', form));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Berkas gagal diunggah.');
@@ -465,7 +509,7 @@ function AttachmentPicker({
         ref={input}
         id="bc-attachment"
         type="file"
-        accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf"
+        accept="image/*,.pdf,application/pdf"
         className="sr-only"
         onChange={(e) => void onFile(e.target.files?.[0])}
       />
@@ -496,9 +540,10 @@ function AttachmentPicker({
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        Opsional. JPEG (maks. 5 MB) atau PDF (maks. 10 MB); gambar PNG/WebP ubah ke JPEG dulu. Pesan
-        menjadi keterangan di bawah lampiran (maks. {WHATSAPP_CAPTION_MAX_LENGTH} karakter), dan
-        berkas dihapus dari server setelah pengiriman selesai.
+        Opsional. Gambar apa saja (PNG, WebP, GIF, dll. otomatis diubah ke JPEG, hasil maks. 5 MB)
+        atau PDF (maks. 10 MB). Pesan menjadi keterangan di bawah lampiran (maks.{' '}
+        {WHATSAPP_CAPTION_MAX_LENGTH} karakter), dan berkas dihapus dari server setelah pengiriman
+        selesai.
       </p>
       {error && (
         <p role="alert" className="text-xs text-destructive">

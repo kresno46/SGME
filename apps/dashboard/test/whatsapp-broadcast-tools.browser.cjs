@@ -51,7 +51,7 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.addCookies([{ name: 'smge_rt', value: 'mock', url: baseURL }]);
 
-    const calls = { import: 0, attach: 0, check: [], create: [] };
+    const calls = { import: 0, attach: 0, check: [], create: [], lastUpload: null };
     let attachMode = 'ok';
     let importMode = 'ok';
     let contactsAvailable = false;
@@ -109,13 +109,11 @@ async function main() {
       }
       if (path === '/whatsapp/broadcasts/attachments') {
         calls.attach++;
+        calls.lastUpload = request.postDataBuffer();
         if (attachMode === 'error')
           return route.fulfill({
             status: 400,
-            json: {
-              message:
-                'Hanya gambar JPEG atau PDF yang didukung. Gambar PNG, WebP, atau GIF: ubah ke JPEG dulu.',
-            },
+            json: { message: 'Berkas lampiran ditolak server.' },
           });
         return route.fulfill({
           json: { id: 'att-1', filename: 'brosur.pdf', mimetype: 'application/pdf', size: 1572864 },
@@ -356,15 +354,55 @@ async function main() {
       .getByText(/Berkas terlalu besar/)
       .waitFor();
     assert.equal(calls.attach, 0, 'berkas besar tidak diunggah');
-    attachMode = 'error';
+    // JPEG lebih dari 5 MB ditolak di klien; berkas "gambar" yang rusak gagal dibaca browser tanpa diunggah.
     await ad.locator('#bc-attachment').setInputFiles({
-      name: 'gambar.png',
+      name: 'besar.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.alloc(6 * 1024 * 1024, 1),
+    });
+    await ad
+      .getByRole('alert')
+      .getByText(/Berkas terlalu besar/)
+      .waitFor();
+    await ad.locator('#bc-attachment').setInputFiles({
+      name: 'rusak.png',
       mimeType: 'image/png',
       buffer: Buffer.from([0x89, 0x50]),
     });
     await ad
       .getByRole('alert')
-      .getByText(/Hanya gambar JPEG atau PDF/)
+      .getByText(/tidak bisa dibaca browser/)
+      .waitFor();
+    assert.equal(calls.attach, 0, 'berkas besar atau rusak tidak diunggah');
+    // PNG sungguhan: browser mengubahnya ke JPEG (nama .jpg, isi berawalan FF D8 FF) sebelum diunggah.
+    attachMode = 'ok';
+    await ad.locator('#bc-attachment').setInputFiles({
+      name: 'foto.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    });
+    await ad.getByText('brosur.pdf', { exact: true }).waitFor();
+    assert.equal(calls.attach, 1);
+    const body = calls.lastUpload.toString('latin1');
+    assert.match(body, /filename="foto\.jpg"/);
+    assert.match(body, /Content-Type: image\/jpeg/);
+    assert.ok(
+      calls.lastUpload.includes(Buffer.from([0xff, 0xd8, 0xff])),
+      'isi unggahan adalah JPEG',
+    );
+    // Kesalahan dari server tetap tampil.
+    attachMode = 'error';
+    await ad.locator('#bc-attachment').setInputFiles({
+      name: 'x.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.7'),
+    });
+    await ad
+      .getByRole('alert')
+      .getByText(/ditolak server/)
       .waitFor();
     attachMode = 'ok';
     await ad.locator('#bc-attachment').setInputFiles({
