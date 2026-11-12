@@ -195,6 +195,27 @@ export function detectAttachmentMime(bytes: Uint8Array): BroadcastAttachmentMime
   return null;
 }
 
+/** Gambar dan stiker dari chat yang disimpan agar tampil di dashboard (maks. 5 MB). */
+export const WHATSAPP_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Tipe gambar dari isi berkas, bukan dari klaim WAHA: JPEG FF D8 FF, PNG 89 "PNG", GIF "GIF8", WebP "RIFF" + "WEBP".
+ * SVG sengaja tidak ada: bisa memuat skrip. Selain empat ini berarti tidak disimpan.
+ */
+export function detectImageMime(
+  bytes: Uint8Array,
+): 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp' | null {
+  const at = (i: number, text: string) =>
+    bytes.length >= i + text.length &&
+    text.split('').every((c, k) => bytes[i + k] === c.charCodeAt(0));
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return 'image/jpeg';
+  if (bytes.length >= 4 && bytes[0] === 0x89 && at(1, 'PNG')) return 'image/png';
+  if (at(0, 'GIF8')) return 'image/gif';
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'image/webp';
+  return null;
+}
+
 /** Nama variabel dari kolom file: huruf kecil, angka, garis bawah; diawali huruf. `nama` dipakai nama penerima. */
 export const BROADCAST_VAR_KEY = /^[a-z][a-z0-9_]{0,29}$/;
 export const BROADCAST_MAX_VARS = 10;

@@ -4,6 +4,7 @@ import {
   broadcastTemplateProblems,
   broadcastUsedVars,
   detectAttachmentMime,
+  detectImageMime,
   extractRecipients,
   isExplicitOptOut,
   isOptOutMessage,
@@ -319,5 +320,28 @@ describe('lampiran pengiriman terjadwal', () => {
     expect(broadcastReasonText('send_failed:response_without_message_id')).toMatch(
       /status tidak pasti/,
     );
+  });
+});
+
+describe('detectImageMime', () => {
+  const bytes = (...b: number[]) => new Uint8Array(b);
+  const ascii = (t: string) => [...t].map((c) => c.charCodeAt(0));
+  it('mengenali JPEG, PNG, GIF, dan WebP dari isinya', () => {
+    expect(detectImageMime(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+    expect(detectImageMime(bytes(0x89, ...ascii('PNG'), 0x0d))).toBe('image/png');
+    expect(detectImageMime(bytes(...ascii('GIF89a')))).toBe('image/gif');
+    expect(detectImageMime(bytes(...ascii('RIFF'), 1, 2, 3, 4, ...ascii('WEBPVP8 ')))).toBe(
+      'image/webp',
+    );
+  });
+  it('menolak SVG, PDF, WAV (RIFF bukan WebP), dan berkas kosong atau terpotong', () => {
+    expect(
+      detectImageMime(bytes(...ascii('<svg xmlns="http://www.w3.org/2000/svg"/>'))),
+    ).toBeNull();
+    expect(detectImageMime(bytes(...ascii('%PDF-1.7')))).toBeNull();
+    expect(detectImageMime(bytes(...ascii('RIFF'), 1, 2, 3, 4, ...ascii('WAVEfmt ')))).toBeNull();
+    expect(detectImageMime(bytes())).toBeNull();
+    expect(detectImageMime(bytes(0xff, 0xd8))).toBeNull();
+    expect(detectImageMime(bytes(...ascii('RIFF'), 1, 2, 3, 4, ...ascii('WEB')))).toBeNull();
   });
 });

@@ -893,6 +893,8 @@ export interface WhatsappMessageDto {
   body: string;
   failureReason: string | null;
   sentAt: string;
+  /** Gambar atau stiker yang tersimpan; isinya diambil dari GET /whatsapp/messages/:id/media */
+  media: { mimetype: string } | null;
 }
 
 export interface WhatsappThreadDto {
