@@ -13,6 +13,7 @@ import type { WhatsappAdminSessionDto, WhatsappConfigDto, WhatsappSessionDto } f
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/decorators/auth.decorators';
 import type { RequestMeta } from '../common/utils/request';
+import { startOfToday } from '../common/utils/refs';
 import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { WAHA_GATEWAY, WahaError, type WahaGateway, type WahaSessionInfo } from './waha-gateway';
@@ -131,7 +132,7 @@ export class WhatsappSessionService {
     info: WahaSessionInfo | null,
     problem: string | null,
     lost: boolean,
-  ): WhatsappSessionDto {
+  ): Omit<WhatsappSessionDto, 'usage'> {
     return {
       id: row.id,
       label: row.label,
@@ -152,6 +153,11 @@ export class WhatsappSessionService {
 
   /** Status satu nomor langsung dari WAHA, dipakai setelah tindakan. */
   private async liveOne(row: Row, expected: boolean): Promise<WhatsappSessionDto> {
+    const [dto] = await this.withUsage([await this.liveBase(row, expected)]);
+    return dto!;
+  }
+
+  private async liveBase(row: Row, expected: boolean) {
     if (!this.gateway) return this.dto(row, null, 'not_configured', false);
     try {
       const info = await this.gateway.getSession(row.sessionName);
@@ -165,6 +171,26 @@ export class WhatsappSessionService {
     }
   }
 
+  /** Chat baru dan penerima kirim-terjadwal terkirim hari ini per nomor; dihitung dengan aturan yang sama dengan batasnya. */
+  private async withUsage(
+    items: Array<Omit<WhatsappSessionDto, 'usage'>>,
+  ): Promise<WhatsappSessionDto[]> {
+    const since = startOfToday();
+    return Promise.all(
+      items.map(async (d) => {
+        const [newChats, scheduled] = await Promise.all([
+          this.prisma.whatsappChat.count({
+            where: { sessionId: d.id, initiatedAt: { gte: since } },
+          }),
+          this.prisma.whatsappBroadcastRecipient.count({
+            where: { status: 'SENT', sentAt: { gte: since }, broadcast: { sessionId: d.id } },
+          }),
+        ]);
+        return { ...d, usage: { newChats, scheduled } };
+      }),
+    );
+  }
+
   /** Semua nomor milik user, dengan status langsung dari WAHA (satu panggilan untuk semuanya). */
   async list(user: RequestUser): Promise<WhatsappSessionDto[]> {
     const rows = await this.prisma.wahaSession.findMany({
@@ -173,20 +199,23 @@ export class WhatsappSessionService {
       include: WITH_COUNT,
     });
     if (!rows.length) return [];
-    if (!this.gateway) return rows.map((r) => this.dto(r, null, 'not_configured', false));
+    if (!this.gateway)
+      return this.withUsage(rows.map((r) => this.dto(r, null, 'not_configured', false)));
     let bulk: Map<string, WahaSessionInfo>;
     try {
       bulk = await this.gateway.listSessions();
     } catch (e) {
       if (!(e instanceof WahaError)) throw e;
-      return rows.map((r) => this.dto(r, null, e.code, false));
+      return this.withUsage(rows.map((r) => this.dto(r, null, e.code, false)));
     }
-    return Promise.all(
-      rows.map(async (r) => {
-        const info = bulk.get(r.sessionName) ?? null;
-        const lost = info ? await this.recordStatus(r, info.status, false) : r.connectionLostAt;
-        return this.dto(r, info, null, lost != null);
-      }),
+    return this.withUsage(
+      await Promise.all(
+        rows.map(async (r) => {
+          const info = bulk.get(r.sessionName) ?? null;
+          const lost = info ? await this.recordStatus(r, info.status, false) : r.connectionLostAt;
+          return this.dto(r, info, null, lost != null);
+        }),
+      ),
     );
   }
 

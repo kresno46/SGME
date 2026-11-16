@@ -25,6 +25,7 @@ const SESSION = {
   problem: null,
   eventsOutdated: false,
   connectionLost: false,
+  usage: { newChats: 0, scheduled: 0 },
 };
 const DONE_BROADCAST = {
   id: 'bc-1',

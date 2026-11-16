@@ -494,6 +494,7 @@ describe('WhatsApp (WAHA)', () => {
         ['CS 1', true],
         ['CS 2', false],
       ]);
+      expect(list.body[0].usage).toEqual({ newChats: 0, scheduled: 0 });
     });
 
     it('Super Admin melihat semua nomor dan dapat menghentikan satu nomor tertentu', async () => {

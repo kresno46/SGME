@@ -849,6 +849,8 @@ export interface WhatsappSessionDto {
   eventsOutdated: boolean;
   /** Nomor terputus tanpa disengaja */
   connectionLost: boolean;
+  /** Pemakaian hari ini (hari WIB); batasnya ada di WhatsappConfigDto */
+  usage: { newChats: number; scheduled: number };
 }
 
 export interface WhatsappAdminSessionDto {

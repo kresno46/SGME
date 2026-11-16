@@ -153,6 +153,34 @@ function historyText(s: WhatsappSessionDto, config: WhatsappConfigDto | undefine
   return 'Menunggu sinkronisasi riwayat chat…';
 }
 
+/** Pemakaian harian satu nomor; teks selalu tampil, warna hanya penegas (penuh = merah, ≥80% = kuning). */
+function UsageMeter({ label, used, cap }: { label: string; used: number; cap: number }) {
+  const pct = Math.min(100, Math.round((used / cap) * 100));
+  const full = used >= cap;
+  const tone = full ? 'bg-destructive' : pct >= 80 ? 'bg-warning' : 'bg-primary';
+  return (
+    <div className="space-y-1">
+      <div className="flex items-baseline justify-between gap-2 text-sm">
+        <span>{label}</span>
+        <span className={full ? 'font-medium text-destructive' : 'text-muted-foreground'}>
+          {used} dari {cap}
+          {full && ' · batas tercapai'}
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={cap}
+        aria-valuenow={Math.min(used, cap)}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
 function NumberCard({
   s,
   config,
@@ -210,6 +238,26 @@ function NumberCard({
             )}
             {s.problem && <span className="text-xs text-muted-foreground">kode: {s.problem}</span>}
           </div>
+
+          {linked && config && (
+            <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+              <UsageMeter
+                label="Chat baru hari ini"
+                used={s.usage.newChats}
+                cap={config.newChatsPerDay}
+              />
+              {config.broadcast.enabled && (
+                <UsageMeter
+                  label="Kirim terjadwal hari ini"
+                  used={s.usage.scheduled}
+                  cap={config.broadcast.perDay}
+                />
+              )}
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                Direset tiap tengah malam WIB. Balasan ke chat yang sudah ada tidak dihitung.
+              </p>
+            </div>
+          )}
 
           {linked && config?.historySync && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
