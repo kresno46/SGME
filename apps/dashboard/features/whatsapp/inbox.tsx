@@ -1,6 +1,10 @@
 'use client';
 
-import { WHATSAPP_MAX_MESSAGE_LENGTH, WHATSAPP_MESSAGE_STATUS_LABELS } from '@smge/shared';
+import {
+  WHATSAPP_CAPTION_MAX_LENGTH,
+  WHATSAPP_MAX_MESSAGE_LENGTH,
+  WHATSAPP_MESSAGE_STATUS_LABELS,
+} from '@smge/shared';
 import type { WhatsappChatDto, WhatsappMessageDto } from '@smge/types';
 import {
   AlertCircle,
@@ -13,8 +17,10 @@ import {
   Loader2,
   MessageCircle,
   MessageSquarePlus,
+  Paperclip,
   Search,
   Send,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -23,8 +29,15 @@ import {} from '@/components/ui/overlays';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Input, Skeleton, Textarea } from '@/components/ui/primitives';
 import { useDebounce } from '@/hooks/use-debounce';
+import { ApiError } from '@/lib/api';
 import { cn, formatDateTime, formatRelative } from '@/lib/utils';
 import { useChats, useMarkRead, useSend, useSessions, useThread } from './api';
+import {
+  ATTACHMENT_ACCEPT,
+  formatSize,
+  isAudioAttachment,
+  prepareAttachment,
+} from './attachment-file';
 import { NewChatDialog } from './new-chat-dialog';
 
 const chatTitle = (c: Pick<WhatsappChatDto, 'contactName' | 'contactPhone'>) =>
@@ -53,7 +66,8 @@ const captionOf = (m: WhatsappMessageDto) =>
 /** Pratinjau daftar chat: pesan gambar tanpa keterangan tertulis `[Lampiran: image/…]`, ditampilkan sebagai "Gambar". */
 function previewLabel(preview: string | null) {
   if (!preview) return 'Belum ada pesan';
-  return /^\[Lampiran: image\/[^\]]*\]$/.test(preview) ? 'Gambar' : preview;
+  const kind = /^\[Lampiran: (image|video)\/[^\]]*\]$/.exec(preview)?.[1];
+  return kind ? (kind === 'image' ? 'Gambar' : 'Video') : preview;
 }
 
 function MessageImage({ m, onLoad }: { m: WhatsappMessageDto; onLoad?: () => void }) {
@@ -77,6 +91,23 @@ function MessageImage({ m, onLoad }: { m: WhatsappMessageDto; onLoad?: () => voi
   );
 }
 
+function MessageVideo({ m, onLoad }: { m: WhatsappMessageDto; onLoad?: () => void }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <p className="text-muted-foreground">[Video tidak bisa diputar]</p>;
+  return (
+    <video
+      src={`/api/whatsapp/messages/${m.id}/media`}
+      controls
+      playsInline
+      preload="metadata"
+      aria-label="Video"
+      onLoadedMetadata={onLoad}
+      onError={() => setFailed(true)}
+      className="mb-1 max-h-72 max-w-full rounded-lg"
+    />
+  );
+}
+
 function Bubble({ m, onMediaLoad }: { m: WhatsappMessageDto; onMediaLoad?: () => void }) {
   const out = m.direction === 'OUTBOUND';
   return (
@@ -89,7 +120,12 @@ function Bubble({ m, onMediaLoad }: { m: WhatsappMessageDto; onMediaLoad?: () =>
             : 'rounded-bl-sm border bg-card',
         )}
       >
-        {m.media && <MessageImage m={m} onLoad={onMediaLoad} />}
+        {m.media &&
+          (m.media.mimetype.startsWith('video/') ? (
+            <MessageVideo m={m} onLoad={onMediaLoad} />
+          ) : (
+            <MessageImage m={m} onLoad={onMediaLoad} />
+          ))}
         {(!m.media || captionOf(m).trim()) && (
           <p className="whitespace-pre-wrap break-words">{captionOf(m)}</p>
         )}
@@ -117,25 +153,80 @@ function newClientId() {
   return crypto.randomUUID().replaceAll('-', '');
 }
 
+/** Sama dengan batas kirim per chat per menit bawaan server. */
+const MAX_FILES = 10;
+type Attachment = { id: string; file: File };
+
 function Composer({ chatId, disabledReason }: { chatId: string; disabledReason: string | null }) {
   const [text, setText] = useState('');
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [preparing, setPreparing] = useState(false);
+  const [sending, setSending] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   // Satu ID per niat kirim; dipakai ulang saat mencoba lagi setelah gagal agar tidak terkirim ganda.
   const clientId = useRef(newClientId());
   const send = useSend(chatId);
+  // Keterangan menempel pada berkas pertama yang bukan suara: voice note tidak punya caption.
+  const captioned = files.find((f) => !isAudioAttachment(f.file.name));
+  const captionTooLong = !!files.length && text.trim().length > WHATSAPP_CAPTION_MAX_LENGTH;
+  const voiceWithText = !!files.length && !captioned && !!text.trim();
+  const ready =
+    (!!files.length || !!text.trim()) &&
+    !captionTooLong &&
+    !voiceWithText &&
+    !preparing &&
+    !sending;
 
-  const submit = () => {
+  const pick = async (picked: File[]) => {
+    if (!picked.length) return;
+    setPreparing(true);
+    const added: Attachment[] = [];
+    for (const f of picked.slice(0, MAX_FILES - files.length))
+      try {
+        added.push({ id: newClientId(), file: await prepareAttachment(f) });
+      } catch (e) {
+        toast.error(`${f.name}: ${e instanceof Error ? e.message : 'tidak bisa dipakai'}`);
+      }
+    if (picked.length > MAX_FILES - files.length)
+      toast.error(`Maksimal ${MAX_FILES} berkas sekali kirim`);
+    setFiles((cur) => [...cur, ...added]);
+    setPreparing(false);
+    if (picker.current) picker.current.value = '';
+  };
+
+  /** Server memberi jarak antar pesan (429); berkas berikutnya menunggu sebentar lalu dicoba lagi. */
+  const sendWaiting = async (input: Parameters<typeof send.mutateAsync>[0]) => {
+    for (let attempt = 0; ; attempt++)
+      try {
+        return await send.mutateAsync(input);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 429) || attempt >= 4) throw e;
+        await new Promise((done) => setTimeout(done, 2_500));
+      }
+  };
+
+  const submit = async () => {
+    if (!ready) return;
+    setSending(true);
     const body = text.trim();
-    if (!body || send.isPending) return;
-    send.mutate(
-      { text: body, clientMessageId: clientId.current },
-      {
-        onSuccess: () => {
-          setText('');
-          clientId.current = newClientId();
-        },
-        onError: (e) => toast.error(e instanceof Error ? e.message : 'Pesan gagal dikirim'),
-      },
-    );
+    try {
+      if (!files.length) {
+        await sendWaiting({ text: body, clientMessageId: clientId.current });
+        clientId.current = newClientId();
+        setText('');
+      }
+      // Berurutan; yang sudah terkirim langsung hilang dari daftar, jadi mengulang hanya mengirim sisanya.
+      for (const item of files) {
+        const caption = item === captioned ? body : '';
+        await sendWaiting({ text: caption, clientMessageId: item.id, file: item.file });
+        setFiles((cur) => cur.filter((f) => f.id !== item.id));
+        if (caption) setText('');
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Pesan gagal dikirim');
+    } finally {
+      setSending(false);
+    }
   };
 
   if (disabledReason)
@@ -146,26 +237,85 @@ function Composer({ chatId, disabledReason }: { chatId: string; disabledReason: 
     );
 
   return (
-    <div className="flex items-end gap-2 border-t p-3">
-      <Textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            submit();
+    <div className="space-y-2 border-t p-3">
+      {files.length > 0 && (
+        <ul className="max-h-40 space-y-1 overflow-y-auto" aria-label="Berkas yang akan dikirim">
+          {files.map(({ id, file }) => (
+            <li
+              key={id}
+              className="flex items-center gap-2 rounded-md border bg-card py-1 pl-3 pr-1 text-sm"
+            >
+              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {formatSize(file.size)}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`Hapus lampiran ${file.name}`}
+                disabled={sending}
+                onClick={() => setFiles((cur) => cur.filter((f) => f.id !== id))}
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {captionTooLong && (
+        <p role="alert" className="text-xs text-destructive">
+          Keterangan lampiran maksimal {WHATSAPP_CAPTION_MAX_LENGTH} karakter.
+        </p>
+      )}
+      {voiceWithText && (
+        <p role="alert" className="text-xs text-destructive">
+          Pesan suara tidak bisa diberi keterangan. Kosongkan teks, kirim suaranya dulu.
+        </p>
+      )}
+      <div className="flex items-end gap-2">
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          accept={ATTACHMENT_ACCEPT}
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => void pick(Array.from(e.target.files ?? []))}
+        />
+        <Button
+          variant="outline"
+          size="icon"
+          className="shrink-0"
+          aria-label="Lampirkan berkas"
+          title="Lampirkan berkas (bisa lebih dari satu)"
+          disabled={preparing || sending || files.length >= MAX_FILES}
+          onClick={() => picker.current?.click()}
+        >
+          {preparing ? <Loader2 className="animate-spin" /> : <Paperclip />}
+        </Button>
+        <Textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+          maxLength={WHATSAPP_MAX_MESSAGE_LENGTH}
+          rows={2}
+          placeholder={
+            files.length ? 'Keterangan (opsional)' : 'Tulis balasan… (Ctrl/⌘ + Enter untuk kirim)'
           }
-        }}
-        maxLength={WHATSAPP_MAX_MESSAGE_LENGTH}
-        rows={2}
-        placeholder="Tulis balasan… (Ctrl/⌘ + Enter untuk kirim)"
-        aria-label="Balasan WhatsApp"
-        className="min-h-12 resize-none"
-      />
-      <Button onClick={submit} disabled={!text.trim() || send.isPending} aria-label="Kirim pesan">
-        {send.isPending ? <Loader2 className="animate-spin" /> : <Send />}
-        <span className="hidden sm:inline">Kirim</span>
-      </Button>
+          aria-label="Balasan WhatsApp"
+          className="min-h-12 min-w-0 resize-none"
+        />
+        <Button onClick={() => void submit()} disabled={!ready} aria-label="Kirim pesan">
+          {sending ? <Loader2 className="animate-spin" /> : <Send />}
+          <span className="hidden sm:inline">Kirim</span>
+        </Button>
+      </div>
     </div>
   );
 }

@@ -1,8 +1,6 @@
 'use client';
 
 import {
-  BROADCAST_ATTACHMENT_MAX_BYTES,
-  BROADCAST_ATTACHMENT_TYPES,
   WHATSAPP_BROADCAST_MAX_MESSAGE,
   WHATSAPP_CAPTION_MAX_LENGTH,
   WHATSAPP_CHECK_BATCH,
@@ -13,6 +11,9 @@ import {
   renderBroadcastMessage,
   type BroadcastVars,
   type ExtractedRecipient,
+  BROADCAST_ASK_CONTINUE,
+  BROADCAST_MAX_UNANSWERED,
+  BROADCAST_SILENCE_DAYS,
 } from '@smge/shared';
 import type {
   WhatsappAttachmentDto,
@@ -75,6 +76,7 @@ import {
   useSessions,
   useWhatsappConfig,
 } from './api';
+import { ATTACHMENT_ACCEPT, formatSize, prepareAttachment } from './attachment-file';
 
 const STATUS: Record<
   WhatsappBroadcastDto['status'],
@@ -96,11 +98,6 @@ const PAUSE_TEXT: Record<string, string> = {
   attachment_missing:
     'Dijeda karena berkas lampiran tidak ditemukan. Batalkan pengiriman ini, lalu buat ulang dengan lampiran.',
 };
-
-const formatSize = (bytes: number) =>
-  bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 const RECIPIENT_BADGE = {
   PENDING: { label: 'Menunggu', variant: 'secondary' },
@@ -424,45 +421,8 @@ function NumberCheck({
   );
 }
 
-const IMAGE_MAX_BYTES = BROADCAST_ATTACHMENT_TYPES['image/jpeg'].maxBytes;
-const IMAGE_MAX_SIDE = 2560;
-
 /**
- * Gambar selain JPEG (PNG, WebP, GIF, dll. yang bisa dibaca browser) diubah ke JPEG di sini, karena WAHA tidak
- * mengonversi dan server hanya menerima JPEG. Transparansi jadi latar putih; GIF animasi hanya bingkai pertama.
- * Hasil harus muat di batas JPEG: kualitas diturunkan bertahap, sisi terpanjang dibatasi IMAGE_MAX_SIDE.
- */
-async function imageToJpeg(file: File): Promise<File> {
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  } catch {
-    throw new Error('Gambar ini tidak bisa dibaca browser. Coba JPEG atau PNG.');
-  }
-  const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Browser tidak bisa mengonversi gambar ini.');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  for (const quality of [0.9, 0.8, 0.7, 0.6]) {
-    const blob = await new Promise<Blob | null>((done) =>
-      canvas.toBlob(done, 'image/jpeg', quality),
-    );
-    if (blob && blob.size <= IMAGE_MAX_BYTES)
-      return new File([blob], `${file.name.replace(/\.[^.]*$/, '') || 'gambar'}.jpg`, {
-        type: 'image/jpeg',
-      });
-  }
-  throw new Error(`Gambar masih lebih dari ${formatSize(IMAGE_MAX_BYTES)} setelah dikonversi.`);
-}
-
-/**
- * Satu lampiran (gambar apa saja atau PDF) yang dikirim bersama pesan (pesan menjadi caption). Berkas diunggah ke
+ * Satu lampiran yang dikirim bersama pesan (pesan menjadi caption, kecuali audio). Berkas diunggah ke
  * server begitu dipilih; "Hapus" hanya melepasnya dari form, dan sisa unggahan dibersihkan server.
  */
 function AttachmentPicker({
@@ -479,19 +439,9 @@ function AttachmentPicker({
   const onFile = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-    const isJpeg = file.type === 'image/jpeg';
-    // Sebelum konversi, berkas yang dipilih boleh sampai batas terbesar; hasil JPEG tetap dibatasi 5 MB.
-    if (file.size > BROADCAST_ATTACHMENT_MAX_BYTES || (isJpeg && file.size > IMAGE_MAX_BYTES)) {
-      setError(
-        'Berkas terlalu besar. Gambar maks. 5 MB (selain JPEG maks. 10 MB), PDF maks. 10 MB.',
-      );
-      if (input.current) input.current.value = '';
-      return;
-    }
     setBusy(true);
     try {
-      const upload = isPdf || isJpeg ? file : await imageToJpeg(file);
+      const upload = await prepareAttachment(file);
       const form = new FormData();
       form.append('file', upload);
       onChange(await api.upload<WhatsappAttachmentDto>('/whatsapp/broadcasts/attachments', form));
@@ -509,7 +459,7 @@ function AttachmentPicker({
         ref={input}
         id="bc-attachment"
         type="file"
-        accept="image/*,.pdf,application/pdf"
+        accept={ATTACHMENT_ACCEPT}
         className="sr-only"
         onChange={(e) => void onFile(e.target.files?.[0])}
       />
@@ -522,7 +472,7 @@ function AttachmentPicker({
           onClick={() => input.current?.click()}
         >
           {busy ? <Loader2 className="animate-spin" /> : <Paperclip />}
-          {attachment ? 'Ganti lampiran' : 'Lampirkan gambar atau PDF'}
+          {attachment ? 'Ganti lampiran' : 'Lampirkan berkas'}
         </Button>
         {attachment && (
           <span className="flex min-w-0 items-center gap-1 rounded-md border bg-card px-2 py-1 text-xs">
@@ -540,10 +490,11 @@ function AttachmentPicker({
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        Opsional. Gambar apa saja (PNG, WebP, GIF, dll. otomatis diubah ke JPEG, hasil maks. 5 MB)
-        atau PDF (maks. 10 MB). Pesan menjadi keterangan di bawah lampiran (maks.{' '}
-        {WHATSAPP_CAPTION_MAX_LENGTH} karakter), dan berkas dihapus dari server setelah pengiriman
-        selesai.
+        Opsional. Gambar (selain JPEG otomatis diubah, maks. 5 MB), video MP4 atau MOV dan audio
+        (maks. 16 MB), PDF, Word, Excel, PowerPoint, atau ZIP (maks. 10 MB). MOV sampai sebagai
+        berkas; audio sampai sebagai pesan suara, dikirim sebelum teksnya. Pesan menjadi keterangan
+        di bawah lampiran (maks. {WHATSAPP_CAPTION_MAX_LENGTH} karakter), dan berkas dihapus dari
+        server setelah pengiriman selesai.
       </p>
       {error && (
         <p role="alert" className="text-xs text-destructive">
@@ -564,6 +515,7 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
   const [list, setList] = useState('');
   const [picked, setPicked] = useState<Picked>({});
   const [consent, setConsent] = useState(false);
+  const [askContinue, setAskContinue] = useState(true);
   const [attachment, setAttachment] = useState<WhatsappAttachmentDto | null>(null);
   /** Variabel dari kolom file per nomor (ternormalisasi), dan nama-nama variabel yang pernah diimpor. */
   const [fileVars, setFileVars] = useState<Record<string, BroadcastVars>>({});
@@ -593,11 +545,18 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
     for (const k of used) if (src?.[k]) vars[k] = src[k];
     return Object.keys(vars).length > 0 ? { ...r, vars } : r;
   });
+  const finalMessage = askContinue
+    ? `${message.trim()}\n\n${BROADCAST_ASK_CONTINUE}`
+    : message.trim();
   const problems = broadcastTemplateProblems(
-    message.trim(),
+    finalMessage,
     withVars,
     attachment ? WHATSAPP_CAPTION_MAX_LENGTH : undefined,
   );
+  if (finalMessage.length > WHATSAPP_BROADCAST_MAX_MESSAGE)
+    problems.push(
+      `Pesan melebihi ${WHATSAPP_BROADCAST_MAX_MESSAGE} karakter bersama pertanyaannya`,
+    );
   const max = cfg?.maxRecipients ?? 50;
   const avgDelay = ((cfg?.minDelaySeconds ?? 20) + (cfg?.maxDelaySeconds ?? 60)) / 2;
   const minutes = Math.max(1, Math.round((unique * avgDelay) / 60));
@@ -635,7 +594,7 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
       {
         sessionId: active,
         name: name.trim(),
-        message: message.trim(),
+        message: finalMessage,
         recipients: withVars,
         ...(attachment ? { attachmentId: attachment.id } : {}),
         consent: true,
@@ -707,12 +666,30 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
                     <> Dari file: {varNames.map((v) => `{{${v}}}`).join(', ')}.</>
                   )}{' '}
                   Contoh:{' '}
-                  <span className="text-foreground">
-                    {renderBroadcastMessage(message || '…', withVars[0]?.name, withVars[0]?.vars)}
+                  <span className="whitespace-pre-line text-foreground">
+                    {renderBroadcastMessage(
+                      message ? finalMessage : '…',
+                      withVars[0]?.name,
+                      withVars[0]?.vars,
+                    )}
                   </span>
                 </p>
               )}
             </div>
+            <label className="flex items-start gap-2.5 text-sm">
+              <Checkbox
+                checked={askContinue}
+                onChange={(e) => setAskContinue(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Tanyakan apakah masih mau dihubungi
+                <span className="block text-xs text-muted-foreground">
+                  Menambah pertanyaan balas 1 atau 2 di akhir pesan. Yang membalas 2 atau
+                  &quot;tidak&quot; masuk daftar larangan kontak untuk semua nomor.
+                </span>
+              </span>
+            </label>
             <AttachmentPicker attachment={attachment} onChange={setAttachment} />
             <ContactPicker
               sessionId={active}
@@ -772,7 +749,9 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
                 Perkiraan selesai ±{minutes} menit (jeda {cfg.minDelaySeconds} sampai{' '}
                 {cfg.maxDelaySeconds} detik). Batas {cfg.perDay} pesan per nomor per hari
                 {days > 1 ? `, jadi berlangsung ${days} hari` : ''}. Nomor di daftar larangan kontak
-                dan yang pernah minta berhenti dilewati otomatis.
+                dan yang pernah minta berhenti dilewati otomatis. Yang belum membalas kiriman
+                sebelumnya dilewati selama {BROADCAST_SILENCE_DAYS} hari, dan tidak dikirimi lagi
+                setelah {BROADCAST_MAX_UNANSWERED} kali tanpa balasan.
               </p>
             )}
             <label className="flex items-start gap-2.5 text-sm">

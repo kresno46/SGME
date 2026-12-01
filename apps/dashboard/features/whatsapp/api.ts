@@ -167,8 +167,14 @@ export function useMarkRead() {
 export function useSend(chatId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: WhatsappSendInput) =>
-      api.post<WhatsappSendResultDto>(`/whatsapp/chats/${chatId}/send`, input),
+    mutationFn: ({ file, ...input }: WhatsappSendInput & { file?: File | null }) => {
+      if (!file) return api.post<WhatsappSendResultDto>(`/whatsapp/chats/${chatId}/send`, input);
+      const form = new FormData();
+      form.append('text', input.text);
+      form.append('clientMessageId', input.clientMessageId);
+      form.append('file', file);
+      return api.upload<WhatsappSendResultDto>(`/whatsapp/chats/${chatId}/send-attachment`, form);
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: [...KEY, 'thread', chatId] });
       void qc.invalidateQueries({ queryKey: [...KEY, 'chats'] });

@@ -262,7 +262,7 @@ async function main() {
     await dialog.getByLabel('Pesan', { exact: true }).fill('Halo {{nama}}, ada info baru');
     const submit = dialog.getByRole('button', { name: 'Mulai kirim' });
     assert.equal(await submit.isEnabled(), false);
-    await dialog.getByRole('checkbox').check();
+    await dialog.getByRole('checkbox', { name: /Saya konfirmasi/ }).check();
     await submit.click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(calls.create.length, 1);
@@ -429,7 +429,7 @@ async function main() {
       buffer: Buffer.from('%PDF-1.7'),
     });
     await rd.getByRole('button', { name: 'Hapus lampiran brosur.pdf' }).click();
-    await rd.getByRole('button', { name: 'Lampirkan gambar atau PDF' }).waitFor();
+    await rd.getByRole('button', { name: 'Lampirkan berkas' }).waitFor();
     await rd.getByRole('checkbox', { name: /Saya konfirmasi/ }).check();
     await rd.getByRole('button', { name: 'Mulai kirim' }).click();
     await rd.waitFor({ state: 'hidden' });

@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname, '../../'),
   poweredByHeader: false,
   reactStrictMode: true,
+  // Balasan dengan video menunggu WAHA mengunggah ke WhatsApp; bawaan proxy rewrite hanya 30 detik.
+  experimental: { proxyTimeout: 120_000 },
   images: { remotePatterns: [{ protocol: 'https', hostname: '**.tiktokcdn.com' }] },
   // Request /api/* diteruskan ke NestJS sehingga cookie sesi bersifat same-origin.
   // Di produksi Nginx meneruskan /api langsung ke API; rewrite ini menjadi cadangan.
