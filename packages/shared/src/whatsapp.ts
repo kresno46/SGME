@@ -51,6 +51,12 @@ export const whatsappSendSchema = z.object({
 });
 export type WhatsappSendInput = z.infer<typeof whatsappSendSchema>;
 
+/** Balasan chat dengan satu berkas (multipart): teksnya menjadi keterangan dan boleh kosong. */
+export const whatsappSendAttachmentSchema = whatsappSendSchema.extend({
+  // 1024 = WHATSAPP_CAPTION_MAX_LENGTH (dideklarasikan di bawah)
+  text: z.string().trim().max(1024, 'Keterangan maksimal 1024 karakter').default(''),
+});
+
 export const WHATSAPP_MAX_LABEL_LENGTH = 40;
 
 /** Nama bebas untuk membedakan nomor milik satu user, mis. "CS 1". */
@@ -133,6 +139,22 @@ export function isExplicitOptOut(text: string): boolean {
   return OPT_OUT_PHRASES.has(cleaned) && !AMBIGUOUS_OPT_OUT.has(cleaned);
 }
 
+/**
+ * Pertanyaan di akhir pesan kirim terjadwal. Balasan "2"/"tidak" hanya dihitung sebagai penolakan bila pesan terakhir
+ * kita di chat itu memuat kalimat ini; mengubah kalimatnya membuat balasan atas kiriman lama tidak lagi dikenali.
+ */
+export const BROADCAST_ASK_CONTINUE =
+  'Mau tetap dapat info dari kami? Balas 1 untuk Ya, 2 untuk Tidak.';
+
+export function isDeclineReply(text: string): boolean {
+  const cleaned = cleanOptOut(text);
+  return cleaned === '2' || cleaned === 'tidak';
+}
+
+/** Penerima yang belum membalas tidak dikirimi lagi selama masa jeda, dan berhenti setelah sekian kiriman. */
+export const BROADCAST_SILENCE_DAYS = 7;
+export const BROADCAST_MAX_UNANSWERED = 2;
+
 /** ID pesan WAHA bisa berbentuk `true_628…@c.us_3EB0…`; sendText hanya mengembalikan bagian terakhir. */
 export function shortWhatsappMessageId(id: string): string {
   const i = id.lastIndexOf('_');
@@ -175,28 +197,130 @@ export const WHATSAPP_BROADCAST_MAX_MESSAGE = 1000;
 /** Batas teks (caption) pesan yang membawa lampiran; WhatsApp memotong/menolak yang lebih panjang. */
 export const WHATSAPP_CAPTION_MAX_LENGTH = 1024;
 
+const MB = 1024 * 1024;
+const OFFICE = 'application/vnd.openxmlformats-officedocument';
+
 /**
  * Lampiran yang didukung. Gambar hanya JPEG karena WAHA mewajibkan JPEG untuk sendImage dan tidak mengonversi;
- * PDF dikirim sebagai dokumen. Ukuran diperiksa sesudah tipe dikenali dari isi file.
+ * video MP4 dikirim apa adanya. Audio dikirim sebagai voice note (WAHA mengubahnya ke Opus). MOV dikirim sebagai
+ * berkas: konversi bawaan WAHA gagal pada MOV yang membawa jalur data, seperti rekaman iPhone.
  */
 export const BROADCAST_ATTACHMENT_TYPES = {
-  'image/jpeg': { kind: 'image', label: 'JPEG', ext: 'jpg', maxBytes: 5 * 1024 * 1024 },
-  'application/pdf': { kind: 'document', label: 'PDF', ext: 'pdf', maxBytes: 10 * 1024 * 1024 },
-} as const;
-export type BroadcastAttachmentMime = keyof typeof BROADCAST_ATTACHMENT_TYPES;
-export const BROADCAST_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+  'image/jpeg': { kind: 'image', label: 'JPEG', ext: 'jpg', maxBytes: 5 * MB },
+  'video/mp4': { kind: 'video', label: 'MP4', ext: 'mp4', maxBytes: 16 * MB },
+  'video/quicktime': { kind: 'document', label: 'MOV', ext: 'mov', maxBytes: 16 * MB },
+  'audio/mpeg': { kind: 'voice', label: 'MP3', ext: 'mp3', maxBytes: 16 * MB },
+  'audio/ogg': { kind: 'voice', label: 'OGG', ext: 'ogg', maxBytes: 16 * MB },
+  'audio/mp4': { kind: 'voice', label: 'M4A', ext: 'm4a', maxBytes: 16 * MB },
+  'audio/wav': { kind: 'voice', label: 'WAV', ext: 'wav', maxBytes: 16 * MB },
+  'application/pdf': { kind: 'document', label: 'PDF', ext: 'pdf', maxBytes: 10 * MB },
+  [`${OFFICE}.wordprocessingml.document`]: {
+    kind: 'document',
+    label: 'Word',
+    ext: 'docx',
+    maxBytes: 10 * MB,
+  },
+  [`${OFFICE}.spreadsheetml.sheet`]: {
+    kind: 'document',
+    label: 'Excel',
+    ext: 'xlsx',
+    maxBytes: 10 * MB,
+  },
+  [`${OFFICE}.presentationml.presentation`]: {
+    kind: 'document',
+    label: 'PowerPoint',
+    ext: 'pptx',
+    maxBytes: 10 * MB,
+  },
+  'application/msword': { kind: 'document', label: 'Word', ext: 'doc', maxBytes: 10 * MB },
+  'application/vnd.ms-excel': { kind: 'document', label: 'Excel', ext: 'xls', maxBytes: 10 * MB },
+  'application/vnd.ms-powerpoint': {
+    kind: 'document',
+    label: 'PowerPoint',
+    ext: 'ppt',
+    maxBytes: 10 * MB,
+  },
+  'application/zip': { kind: 'document', label: 'ZIP', ext: 'zip', maxBytes: 10 * MB },
+} as Record<
+  string,
+  { kind: 'image' | 'video' | 'document' | 'voice'; label: string; ext: string; maxBytes: number }
+>;
+export type BroadcastAttachmentMime = string;
+export const BROADCAST_ATTACHMENT_MAX_BYTES = 16 * 1024 * 1024;
 
-/** Tipe dari isi file (bukan nama atau tipe kiriman klien): JPEG dimulai FF D8 FF, PDF dimulai "%PDF-". */
-export function detectAttachmentMime(bytes: Uint8Array): BroadcastAttachmentMime | null {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
-    return 'image/jpeg';
-  if (bytes.length >= 5 && String.fromCharCode(...bytes.subarray(0, 5)) === '%PDF-')
-    return 'application/pdf';
+/** Merek `ftyp` yang berarti MP4. HEIC dan AVIF memakai wadah serupa dan sengaja tidak ikut. */
+const MP4_BRANDS = new Set(
+  'isom iso2 iso4 iso5 iso6 mp41 mp42 avc1 M4V_ MSNV dash mmp4'
+    .split(' ')
+    .map((b) => b.replace('_', ' ')),
+);
+
+/** Berkas Office lama (OLE) tidak bisa dibedakan dari isinya tanpa mengurai; ekstensi nama menentukan jenisnya. */
+const OLE_TYPES: Record<string, string> = {
+  doc: 'application/msword',
+  xls: 'application/vnd.ms-excel',
+  ppt: 'application/vnd.ms-powerpoint',
+};
+
+/** Office baru adalah ZIP; harus berekstensi cocok DAN memuat berkas utamanya, selain itu dianggap ZIP biasa. */
+const OOXML_TYPES: Record<string, [entry: string, mime: string]> = {
+  docx: ['word/document.xml', `${OFFICE}.wordprocessingml.document`],
+  xlsx: ['xl/workbook.xml', `${OFFICE}.spreadsheetml.sheet`],
+  pptx: ['ppt/presentation.xml', `${OFFICE}.presentationml.presentation`],
+};
+
+/**
+ * Tipe dari isi berkas (bukan tipe kiriman klien). Nama berkas hanya dipakai untuk membedakan jenis Office yang
+ * wadahnya sama.
+ */
+export function detectAttachmentMime(
+  bytes: Uint8Array,
+  filename = '',
+): BroadcastAttachmentMime | null {
+  const starts = (...sig: number[]) =>
+    bytes.length >= sig.length && sig.every((v, i) => bytes[i] === v);
+  const ascii = (from: number, length = 4) =>
+    String.fromCharCode(...bytes.subarray(from, from + length));
+  const ext = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
+
+  if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (ascii(0, 5) === '%PDF-') return 'application/pdf';
+  if (bytes.length >= 12 && ascii(4) === 'ftyp') {
+    const brand = ascii(8);
+    if (brand === 'qt  ') return 'video/quicktime';
+    if (brand === 'M4A ') return 'audio/mp4';
+    return MP4_BRANDS.has(brand) ? 'video/mp4' : null;
+  }
+  if (ascii(0) === 'OggS') return 'audio/ogg';
+  if (ascii(0) === 'RIFF' && ascii(8) === 'WAVE') return 'audio/wav';
+  // Tag ID3, atau bingkai MPEG Layer III tanpa tag.
+  if (ascii(0, 3) === 'ID3' || (bytes[0] === 0xff && (bytes[1]! & 0xe6) === 0xe2))
+    return 'audio/mpeg';
+  if (starts(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1)) return OLE_TYPES[ext] ?? null;
+  if (starts(0x50, 0x4b, 0x03, 0x04)) {
+    const office = OOXML_TYPES[ext];
+    return office && new TextDecoder('latin1').decode(bytes).includes(office[0])
+      ? office[1]
+      : 'application/zip';
+  }
   return null;
 }
 
 /** Gambar dan stiker dari chat yang disimpan agar tampil di dashboard (maks. 5 MB). */
 export const WHATSAPP_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Media chat yang disimpan agar tampil di dashboard: gambar (maks. 5 MB) atau video MP4 (maks. 16 MB), dikenali dari
+ * isinya. Null = tidak disimpan, pesannya tampil sebagai penanda.
+ */
+export function detectChatMedia(bytes: Uint8Array) {
+  const image = detectImageMime(bytes);
+  if (image) return bytes.length <= WHATSAPP_MEDIA_MAX_BYTES ? image : null;
+  const video = detectAttachmentMime(bytes) === 'video/mp4';
+  return video && bytes.length <= BROADCAST_ATTACHMENT_TYPES['video/mp4'].maxBytes
+    ? ('video/mp4' as const)
+    : null;
+}
 
 /**
  * Tipe gambar dari isi berkas, bukan dari klaim WAHA: JPEG FF D8 FF, PNG 89 "PNG", GIF "GIF8", WebP "RIFF" + "WEBP".
@@ -294,6 +418,8 @@ const BROADCAST_REASON_TEXT: Record<string, string> = {
   not_registered: 'Tidak terdaftar di WhatsApp',
   self: 'Nomor Anda sendiri',
   cancelled: 'Dibatalkan',
+  cooldown: `Belum membalas, masih masa jeda ${BROADCAST_SILENCE_DAYS} hari`,
+  no_reply_limit: `Sudah ${BROADCAST_MAX_UNANSWERED} kali dikirimi tanpa balasan`,
 };
 
 /** Alasan penerima dilewati/gagal dalam bahasa pengguna; dipakai tampilan dan laporan unduhan. */

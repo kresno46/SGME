@@ -6,6 +6,7 @@ import {
   detectAttachmentMime,
   detectImageMime,
   extractRecipients,
+  isDeclineReply,
   isExplicitOptOut,
   isOptOutMessage,
   maskPhone,
@@ -38,6 +39,13 @@ describe('whatsapp', () => {
     expect(isExplicitOptOut('cukup')).toBe(false);
     expect(isExplicitOptOut('hentikan')).toBe(false);
     expect(isExplicitOptOut('tolong jangan stop kirim info')).toBe(false);
+  });
+
+  it('penolakan hanya balasan utuh "2" atau "tidak"', () => {
+    expect(isDeclineReply('2')).toBe(true);
+    expect(isDeclineReply('Tidak.')).toBe(true);
+    expect(isDeclineReply('1')).toBe(false);
+    expect(isDeclineReply('tidak tahu, bisa dijelaskan?')).toBe(false);
   });
 
   it('mereduksi ID pesan ke bagian terakhir', () => {
@@ -293,6 +301,31 @@ describe('lampiran pengiriman terjadwal', () => {
     expect(detectAttachmentMime(bytes())).toBeNull();
     // %PDF- harus di awal file.
     expect(detectAttachmentMime(new TextEncoder().encode('  %PDF-1.4'))).toBeNull();
+  });
+
+  it('membedakan MP4, MOV, dan M4A dari kotak ftyp; HEIC ditolak', () => {
+    const ftyp = (brand: string) => new TextEncoder().encode(`\0\0\0\x18ftyp${brand}\0\0\0\0`);
+    for (const brand of ['isom', 'mp42', 'avc1', 'M4V '])
+      expect(detectAttachmentMime(ftyp(brand))).toBe('video/mp4');
+    expect(detectAttachmentMime(ftyp('qt  '))).toBe('video/quicktime');
+    expect(detectAttachmentMime(ftyp('M4A '))).toBe('audio/mp4');
+    for (const brand of ['heic', 'avif']) expect(detectAttachmentMime(ftyp(brand))).toBeNull();
+  });
+
+  it('mengenali audio, Office, dan ZIP; nama saja tidak cukup', () => {
+    const text = (v: string) => new TextEncoder().encode(v);
+    expect(detectAttachmentMime(text('ID3\x03'))).toBe('audio/mpeg');
+    expect(detectAttachmentMime(new Uint8Array([0xff, 0xfb, 0x90, 0]))).toBe('audio/mpeg');
+    expect(detectAttachmentMime(text('OggS\0'))).toBe('audio/ogg');
+    expect(detectAttachmentMime(text('RIFF\0\0\0\0WAVE'))).toBe('audio/wav');
+    const docx = text('PK\x03\x04....word/document.xml');
+    expect(detectAttachmentMime(docx, 'surat.docx')).toMatch(/wordprocessingml/);
+    expect(detectAttachmentMime(docx, 'arsip.zip')).toBe('application/zip');
+    expect(detectAttachmentMime(text('PK\x03\x04....a.apk'), 'palsu.docx')).toBe('application/zip');
+    const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    expect(detectAttachmentMime(ole, 'data.XLS')).toBe('application/vnd.ms-excel');
+    expect(detectAttachmentMime(ole, 'program.msi')).toBeNull();
+    expect(detectAttachmentMime(text('MZ\x90\0'), 'a.docx')).toBeNull();
   });
 
   it('dengan lampiran, pesan dibatasi 1024 karakter sebagai caption', () => {
