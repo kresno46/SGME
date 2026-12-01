@@ -15,13 +15,14 @@ import {
 import { Prisma } from '@smge/database';
 import {
   PERMISSIONS,
-  detectImageMime,
+  detectChatMedia,
   isOptOutMessage,
   normalizePhone,
   shortWhatsappMessageId,
   type WhatsappChatsQuery,
   type WhatsappSendInput,
   type WhatsappStartChatInput,
+  BROADCAST_ATTACHMENT_TYPES,
 } from '@smge/shared';
 import type {
   WhatsappChatDto,
@@ -41,6 +42,7 @@ import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { csvSafe, toCsv } from './csv';
 import { SendLimiter } from './send-limiter';
+import { checkAttachment, cleanFilename } from './attachment';
 import { WAHA_GATEWAY, WahaError, type WahaGateway, type WahaMedia } from './waha-gateway';
 import { previewOf } from './whatsapp-ingest.service';
 
@@ -201,7 +203,7 @@ export class WhatsappChatService {
       where: { messageId, message: { chat: ownerScope() } },
       select: { mimetype: true, data: true },
     });
-    if (!row) throw new NotFoundException('Gambar tidak ditemukan');
+    if (!row) throw new NotFoundException('Media tidak ditemukan');
     return row;
   }
 
@@ -449,9 +451,32 @@ export class WhatsappChatService {
     return this.toChat(chat, user);
   }
 
+  /** Balasan dengan satu berkas dari tab Chat. Berkas diteruskan ke WhatsApp tanpa disimpan (kecuali gambar). */
+  sendAttachment(
+    user: RequestUser,
+    id: string,
+    input: WhatsappSendInput,
+    file: { buffer: Buffer; originalname: string },
+    meta: RequestMeta,
+  ) {
+    const mimetype = checkAttachment(file.buffer, file.originalname);
+    const { kind } = BROADCAST_ATTACHMENT_TYPES[mimetype]!;
+    if (kind === 'voice' && input.text)
+      throw new BadRequestException(
+        'Pesan suara tidak bisa diberi keterangan. Kirim teksnya sebagai pesan terpisah.',
+      );
+    const media = {
+      kind,
+      mimetype,
+      filename: cleanFilename(file.originalname, mimetype),
+      data: file.buffer,
+    };
+    return this.send(user, id, input, meta, media, true);
+  }
+
   /**
-   * `media` hanya untuk pemanggil di dalam server (kirim terjadwal); jalur HTTP chat biasa tetap teks saja. Teks
-   * menjadi caption, dan pesan tersimpan dengan penanda "[Lampiran: nama]" agar terlihat di percakapan.
+   * Teks menjadi caption bila ada `media`, dan pesan tersimpan dengan penanda "[Lampiran: nama]" agar terlihat di
+   * percakapan.
    */
   async send(
     user: RequestUser,
@@ -459,6 +484,8 @@ export class WhatsappChatService {
     input: WhatsappSendInput,
     meta: RequestMeta,
     media?: WahaMedia,
+    /** Video hanya disimpan untuk balasan satuan: kirim terjadwal akan menggandakannya per penerima. */
+    keepVideo = false,
   ): Promise<WhatsappSendResultDto> {
     if (!this.gateway)
       throw new ServiceUnavailableException('WhatsApp belum diaktifkan di server ini.');
@@ -466,7 +493,9 @@ export class WhatsappChatService {
     if (chat.session.userId !== user.id)
       throw new ForbiddenException('Hanya pemilik nomor WhatsApp ini yang dapat membalas.');
 
-    const stored = media ? `[Lampiran: ${media.filename}]\n${input.text}` : input.text;
+    const stored = media
+      ? [`[Lampiran: ${media.filename}]`, input.text].filter(Boolean).join('\n')
+      : input.text;
     // Idempotensi: ID yang sama tidak mengirim dua kali. Yang gagal boleh dicoba lagi di baris yang sama.
     let row = await this.prisma.whatsappMessage.findUnique({
       where: { chatId_clientMessageId: { chatId: id, clientMessageId: input.clientMessageId } },
@@ -538,7 +567,8 @@ export class WhatsappChatService {
     }
 
     const sent = await this.adopt(row.id, id, waId);
-    if (media?.kind === 'image') await this.keepImage(sent.id, media.data);
+    if (media && (media.kind === 'image' || (media.kind === 'video' && keepVideo)))
+      await this.keepMedia(sent.id, media.data);
     await this.prisma.whatsappChat.update({
       where: { id },
       data: {
@@ -569,12 +599,12 @@ export class WhatsappChatService {
    * gema dibuang dan statusnya (mis. sudah DELIVERED) dibawa ke baris kita.
    */
   /**
-   * Gambar yang kita kirim ikut disimpan agar tampil di chat (isi lampiran kirim terjadwal sendiri dihapus setelah
+   * Gambar atau video yang kita kirim ikut disimpan agar tampil di chat (isi lampiran kirim terjadwal sendiri dihapus setelah
    * selesai). Disimpan di baris yang dipertahankan, sesudah adopt(): gema WAHA bisa membuat baris sendiri yang lalu
    * dihapus. Gagal menyimpan tidak boleh mengubah pesan yang sudah terkirim menjadi error.
    */
-  private async keepImage(messageId: string, data: Buffer) {
-    const mimetype = detectImageMime(data);
+  private async keepMedia(messageId: string, data: Buffer) {
+    const mimetype = detectChatMedia(data);
     if (!mimetype) return;
     try {
       await this.prisma.whatsappMessageMedia.createMany({
@@ -582,7 +612,7 @@ export class WhatsappChatService {
         skipDuplicates: true,
       });
     } catch (err) {
-      this.logger.warn(`Gambar terkirim tidak disimpan: ${(err as Error).name}`);
+      this.logger.warn(`Media terkirim tidak disimpan: ${(err as Error).name}`);
     }
   }
 

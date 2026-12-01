@@ -12,10 +12,11 @@ import {
 import type { Prisma, WhatsappBroadcast } from '@smge/database';
 import {
   BROADCAST_ATTACHMENT_TYPES,
+  BROADCAST_MAX_UNANSWERED,
+  BROADCAST_SILENCE_DAYS,
   PERMISSIONS,
   broadcastReasonText,
   broadcastUsedVars,
-  detectAttachmentMime,
   normalizePhone,
   renderBroadcastMessage,
   type BroadcastAttachmentMime,
@@ -35,7 +36,7 @@ import { startOfToday } from '../common/utils/refs';
 import type { RequestMeta } from '../common/utils/request';
 import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
-import { cleanFilename } from './attachment';
+import { checkAttachment, cleanFilename } from './attachment';
 import { csvSafe, toCsv } from './csv';
 import type { WahaMedia } from './waha-gateway';
 import { WhatsappChatService } from './whatsapp-chat.service';
@@ -77,6 +78,8 @@ const messageOf = (e: HttpException) => {
  * - Satu pesan per putaran dengan jeda acak; batas WAHA_BROADCAST_PER_DAY per nomor per hari, sisanya lanjut besok.
  * - Setiap penerima memakai alur "chat baru" lalu "kirim" yang sama dengan pengiriman manual, jadi cek terdaftar di
  *   WhatsApp, daftar larangan kontak, permintaan "stop", batas chat baru, dan pembatas kirim ikut berlaku.
+ * - Penerima yang belum membalas dilewati selama BROADCAST_SILENCE_DAYS hari, dan seterusnya setelah
+ *   BROADCAST_MAX_UNANSWERED kiriman tanpa balasan (gabungan semua nomor dan pengguna).
  * - Tiga kegagalan berturut-turut menjeda blast otomatis (tanda nomor bermasalah), bukan terus mencoba.
  * - Idempoten per penerima (clientMessageId), aman terhadap proses yang mati di tengah jalan.
  */
@@ -126,16 +129,7 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
     meta: RequestMeta,
   ): Promise<WhatsappAttachmentDto> {
     this.assertEnabled();
-    const mime = detectAttachmentMime(file.buffer);
-    if (!mime)
-      throw new BadRequestException(
-        'Hanya gambar JPEG atau PDF yang didukung. Gambar PNG, WebP, atau GIF: ubah ke JPEG dulu.',
-      );
-    const rule = BROADCAST_ATTACHMENT_TYPES[mime];
-    if (file.buffer.length > rule.maxBytes)
-      throw new BadRequestException(
-        `${rule.label} maksimal ${Math.round(rule.maxBytes / 1024 / 1024)} MB.`,
-      );
+    const mime = checkAttachment(file.buffer, file.originalname);
     await this.prisma.whatsappBroadcastAttachment.deleteMany({
       where: {
         broadcastId: null,
@@ -530,10 +524,36 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
       sessionId: 'broadcast',
       twoFactorEnabled: owner.twoFactorEnabled,
     };
+    // Di luar cakupan data pemilik: balasan dan kiriman ke nomor ini dari pengguna mana pun ikut dihitung.
+    const silent = await this.silenceReason(r.phone, now);
     // Mengikuti cakupan data pemilik, seperti permintaan HTTP biasa.
-    const outcome = await dataScope.run(actor, () => this.deliver(b, r, actor));
+    const outcome: Outcome = silent
+      ? { kind: 'skipped', reason: silent }
+      : await dataScope.run(actor, () => this.deliver(b, r, actor));
     await this.apply(b, r.id, outcome, now);
     return true;
+  }
+
+  /** Alasan melewati penerima yang belum membalas kiriman sebelumnya, atau null bila boleh dikirim. */
+  private async silenceReason(phone: string, now: Date) {
+    const reply = await this.prisma.whatsappMessage.findFirst({
+      where: {
+        direction: 'INBOUND',
+        chat: { OR: [{ contactPhone: phone }, { chatId: `${phone}@c.us` }] },
+      },
+      orderBy: { sentAt: 'desc' },
+      select: { sentAt: true },
+    });
+    const unanswered = await this.prisma.whatsappBroadcastRecipient.findMany({
+      where: { phone, status: 'SENT', sentAt: { gt: reply?.sentAt ?? new Date(0) } },
+      orderBy: { sentAt: 'desc' },
+      take: BROADCAST_MAX_UNANSWERED,
+      select: { sentAt: true },
+    });
+    if (unanswered.length >= BROADCAST_MAX_UNANSWERED) return 'no_reply_limit';
+    const last = unanswered[0]?.sentAt;
+    const since = now.getTime() - BROADCAST_SILENCE_DAYS * 86_400_000;
+    return last && last.getTime() > since ? 'cooldown' : null;
   }
 
   private tomorrow(now: Date) {
@@ -578,17 +598,22 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
     } catch (e) {
       return this.classify(e);
     }
-    try {
-      await this.chats.send(
+    const send = (text: string, prefix: string, file?: WahaMedia) =>
+      this.chats.send(
         actor,
         chatId,
-        {
-          text: renderBroadcastMessage(b.message, r.name, r.vars as BroadcastVars | null),
-          clientMessageId: `bc${r.id.replaceAll('-', '')}`,
-        },
+        { text, clientMessageId: `${prefix}${r.id.replaceAll('-', '')}` },
         meta,
-        media,
+        file,
       );
+    try {
+      const text = renderBroadcastMessage(b.message, r.name, r.vars as BroadcastVars | null);
+      // Voice note tidak punya caption: suaranya dulu, lalu teks, supaya pertanyaan di akhir teks tetap pesan
+      // terakhir. Bila pembatas kirim menunda teksnya, putaran ulang tidak mengirim suara dua kali (ID sama).
+      if (media?.kind === 'voice') {
+        await send('', 'bv', media);
+        await send(text, 'bc');
+      } else await send(text, 'bc', media);
     } catch (e) {
       const o = this.classify(e);
       return o.kind === 'skipped' || o.kind === 'failed' ? { ...o, chatId } : o;

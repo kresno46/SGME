@@ -988,7 +988,7 @@ model WhatsappBroadcast {
   @@map("whatsapp_broadcasts")
 }
 
-/// Lampiran (JPEG/PDF) satu pengiriman terjadwal. Diunggah dulu (broadcastId kosong), lalu dikaitkan saat pengiriman dibuat.
+/// Lampiran satu pengiriman terjadwal. Diunggah dulu (broadcastId kosong), lalu dikaitkan saat pengiriman dibuat.
 /// Isi file (`data`) dihapus begitu pengiriman selesai atau dibatalkan; metadata tetap untuk riwayat.
 model WhatsappBroadcastAttachment {
   id String @id @default(uuid()) @db.Uuid

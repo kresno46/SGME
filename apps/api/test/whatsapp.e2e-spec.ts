@@ -10,6 +10,7 @@ import {
   type WahaGateway,
   type WahaSessionInfo,
 } from '../src/whatsapp/waha-gateway';
+import { BROADCAST_ASK_CONTINUE } from '@smge/shared';
 import { WhatsappBroadcastService } from '../src/whatsapp/whatsapp-broadcast.service';
 import { WhatsappHistoryService } from '../src/whatsapp/whatsapp-history.service';
 import { WhatsappMonitorService } from '../src/whatsapp/whatsapp-monitor.service';
@@ -664,13 +665,25 @@ describe('WhatsApp (WAHA)', () => {
           'message',
           inbound('F4', '', {
             hasMedia: true,
-            media: { mimetype: 'video/mp4', url: url('F4.mp4') },
+            media: { mimetype: 'audio/ogg', url: url('F4.ogg') },
           }),
         );
         expect(v.body.status).toBe('created');
-        expect(waha.downloads).not.toContain(url('F4.mp4'));
+        expect(waha.downloads).not.toContain(url('F4.ogg'));
         expect(await prisma.whatsappMessage.count()).toBe(4);
         expect(await prisma.whatsappMessageMedia.count()).toBe(0);
+      });
+
+      it('video MP4 dari pelanggan disimpan; MOV yang mengaku MP4 tidak', async () => {
+        await linkOperator();
+        const file = (brand: string) =>
+          Buffer.from(`\0\0\0\x18ftyp${brand}\0\0\0\0isommp42`, 'latin1');
+        waha.files.set(url('V1.mp4'), file('isom'));
+        waha.files.set(url('V2.mp4'), file('qt  '));
+        await hook('message', media('V1', 'V1.mp4', 'video/mp4'));
+        await hook('message', media('V2', 'V2.mp4', 'video/mp4'));
+        const stored = await prisma.whatsappMessageMedia.findMany();
+        expect(stored.map((m) => m.mimetype)).toEqual(['video/mp4']);
       });
 
       it('pesan ganda (webhook diulang) tidak menggandakan media, dan menghapus chat ikut menghapus media', async () => {
@@ -812,6 +825,53 @@ describe('WhatsApp (WAHA)', () => {
   describe('kirim balasan', () => {
     const send = (chatId: string, text: string, clientMessageId = 'client-0001') =>
       post(operator, `/chats/${chatId}/send`, { text, clientMessageId });
+
+    it('balasan berlampiran: gambar tampil di chat, tipe dicek dari isi, tidak terkirim ganda', async () => {
+      const chat = await firstChat();
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+      const attach = (data: Buffer, id: string, text = '') =>
+        operator.agent
+          .post(`/api/whatsapp/chats/${chat.id}/send-attachment`)
+          .set('x-csrf-token', operator.csrf)
+          .field('text', text)
+          .field('clientMessageId', id)
+          .attach('file', data, 'foto.jpg');
+
+      await attach(Buffer.from('<script>1</script>'), 'client-att-0').expect(400);
+      await attach(jpeg, 'client-att-1', 'x'.repeat(1025)).expect(400);
+      expect(waha.sent).toHaveLength(0);
+
+      const res = await attach(jpeg, 'client-att-1').expect(200);
+      expect(res.body.message).toMatchObject({
+        body: '[Lampiran: foto.jpg]',
+        media: null,
+        status: 'SENT',
+      });
+      expect(waha.sent[0].media).toMatchObject({ kind: 'image', mimetype: 'image/jpeg' });
+      expect(waha.sent[0].text).toBe('');
+      expect(await prisma.whatsappMessageMedia.count()).toBe(1);
+      const again = await attach(jpeg, 'client-att-1').expect(200);
+      expect(again.body.status).toBe('duplicate');
+      expect(waha.sent).toHaveLength(1);
+    });
+
+    it('balasan video disimpan dan bisa diambil per potongan (Range)', async () => {
+      const chat = await firstChat();
+      const mp4 = Buffer.from('\0\0\0\x18ftypisom\0\0\0\0isommp42', 'latin1');
+      const res = await operator.agent
+        .post(`/api/whatsapp/chats/${chat.id}/send-attachment`)
+        .set('x-csrf-token', operator.csrf)
+        .field('clientMessageId', 'client-vid-1')
+        .attach('file', mp4, 'klip.mp4')
+        .expect(200);
+      const url = `/api/whatsapp/messages/${res.body.message.id}/media`;
+      const part = await operator.agent.get(url).set('Range', 'bytes=0-3').expect(206);
+      expect(part.headers['content-type']).toBe('video/mp4');
+      expect(part.headers['content-range']).toBe(`bytes 0-3/${mp4.length}`);
+      expect(part.headers['content-length']).toBe('4');
+      await operator.agent.get(url).set('Range', 'bytes=999-').expect(416);
+      await operator.agent.get(url).expect(200);
+    });
 
     it('mengirim lewat WAHA, menyimpan, dan menandai terbaca', async () => {
       const chat = await firstChat();
@@ -1741,6 +1801,61 @@ describe('WhatsApp (WAHA)', () => {
       });
     });
 
+    it('balasan "2" masuk daftar larangan hanya bila pertanyaannya yang terakhir kita kirim', async () => {
+      const n = await working();
+      const from = { from: '6281111111111@c.us' };
+      const decline = (id: string) =>
+        hook(
+          'message',
+          // Waktu WhatsApp hanya sampai detik; balasan instan di tes bisa tercatat mendahului kirimannya.
+          inbound(id, '2', { ...from, timestamp: Math.floor(Date.now() / 1000) + 2 }),
+          { key: n.name },
+        );
+      const dnc = () => prisma.doNotContactEntry.count();
+      const send = async (message: string) => {
+        await create(body(n.id, { message, recipients: [{ phone: PHONES.budi }] })).expect(200);
+        await tick();
+        expect(waha.sent.at(-1)?.text).toBe(message);
+      };
+
+      await send('Halo, pilih paket 1 atau 2?');
+      await decline('D1');
+      expect(await dnc()).toBe(0);
+
+      await send(`Ada info baru.\n\n${BROADCAST_ASK_CONTINUE}`);
+      await decline('D2');
+      expect(await dnc()).toBe(1);
+    });
+
+    it('yang belum membalas: jeda 7 hari, berhenti setelah 2 kali, terbuka lagi bila membalas', async () => {
+      const n = await working();
+      const send = async () => {
+        const { body: b } = await create(
+          body(n.id, { recipients: [{ phone: PHONES.budi }] }),
+        ).expect(200);
+        await tick();
+        const [r] = await recipients(b.id);
+        return r.status === 'SENT' ? 'SENT' : r.reason;
+      };
+      const age = () =>
+        prisma.whatsappBroadcastRecipient.updateMany({
+          where: { status: 'SENT' },
+          data: { sentAt: new Date(Date.now() - 8 * 86_400_000) },
+        });
+
+      expect(await send()).toBe('SENT');
+      expect(await send()).toBe('cooldown');
+      await age();
+      expect(await send()).toBe('SENT');
+      await age();
+      expect(await send()).toBe('no_reply_limit');
+      await hook('message', inbound('R1', 'halo', { from: '6281111111111@c.us' }), {
+        key: n.name,
+      });
+      expect(await send()).toBe('SENT');
+      expect(waha.sent).toHaveLength(3);
+    });
+
     it('jeda, lanjutkan, dan batalkan; yang belum dikirim dilewati saat dibatalkan', async () => {
       const n = await working();
       const { body: b } = await create(body(n.id)).expect(200);
@@ -1954,17 +2069,16 @@ describe('WhatsApp (WAHA)', () => {
 
           // Tipe ditentukan isi file: PNG yang dinamai .jpg ditolak, JPEG yang dinamai .pdf diterima sebagai JPEG.
           const png = await attach(operator, PNG, 'palsu.jpg').expect(400);
-          expect(png.body.message).toMatch(/JPEG atau PDF/);
+          expect(png.body.message).toMatch(/tidak didukung/);
           const renamed = await attach(operator, JPEG, 'brosur.pdf').expect(200);
           expect(renamed.body).toMatchObject({ filename: 'brosur.jpg', mimetype: 'image/jpeg' });
           await attach(operator, Buffer.from('<script>alert(1)</script>'), 'x.pdf').expect(400);
           await attach(operator, null).expect(400);
           await attach(operator, Buffer.concat([JPEG, Buffer.alloc(5 * 1024 * 1024)])).expect(400);
-          await attach(
-            operator,
-            Buffer.concat([PDF, Buffer.alloc(11 * 1024 * 1024)]),
-            'a.pdf',
-          ).expect(413);
+          // PDF dibatasi 10 MB oleh tipenya; di atas 16 MB berkas apa pun ditolak sebelum dibaca.
+          const big = (mb: number) => Buffer.concat([PDF, Buffer.alloc(mb * 1024 * 1024)]);
+          await attach(operator, big(11), 'a.pdf').expect(400);
+          await attach(operator, big(17), 'a.pdf').expect(413);
           await attach(await loginAs(app, 'VIEWER'), JPEG).expect(403);
 
           // Unggahan baru membuang yang lama milik pengguna yang sama.
@@ -2038,6 +2152,42 @@ describe('WhatsApp (WAHA)', () => {
             where: { action: { startsWith: 'whatsapp.broadcast' } },
           });
           expect(JSON.stringify(audit)).not.toMatch(/foto-promo/);
+        });
+
+        it('MP4 dikirim sebagai video dengan caption', async () => {
+          const n = await working();
+          const mp4 = (brand: string) =>
+            Buffer.from(`\0\0\0\x18ftyp${brand}\0\0\0\0isommp42`, 'latin1');
+          const up = await attach(operator, mp4('isom'), 'promo.mp4').expect(200);
+          expect(up.body).toMatchObject({ filename: 'promo.mp4', mimetype: 'video/mp4' });
+          await create(body(n.id, { attachmentId: up.body.id })).expect(200);
+          await run();
+          expect(waha.sent[0].media).toMatchObject({ kind: 'video', mimetype: 'video/mp4' });
+          expect(await prisma.whatsappMessageMedia.count()).toBe(0);
+        });
+
+        it('Word dan MOV dikirim sebagai dokumen; audio sebagai pesan suara lalu teksnya', async () => {
+          const n = await working();
+          const docx = Buffer.from('PK\x03\x04....word/document.xml', 'latin1');
+          const mov = Buffer.from('\0\0\0\x14ftypqt  \0\0\0\0', 'latin1');
+          const cases = [
+            [docx, 'surat.docx'],
+            [mov, 'klip.mov'],
+          ] as const;
+          for (const [file, name] of cases) {
+            const up = await attach(operator, file, name).expect(200);
+            expect(up.body.filename).toBe(name);
+          }
+
+          const up = await attach(operator, Buffer.from('ID3\x03suara'), 'salam.mp3').expect(200);
+          await create(
+            body(n.id, { attachmentId: up.body.id, recipients: [{ phone: PHONES.budi }] }),
+          ).expect(200);
+          await run();
+          expect(waha.sent.map((m) => [m.media?.kind ?? 'teks', m.text])).toEqual([
+            ['voice', ''],
+            ['teks', 'Halo kak, ada info baru'],
+          ]);
         });
 
         it('PDF dikirim sebagai dokumen', async () => {

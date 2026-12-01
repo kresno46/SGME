@@ -27,6 +27,7 @@ import {
   whatsappCheckNumbersSchema,
   whatsappContactsQuerySchema,
   whatsappNumberSchema,
+  whatsappSendAttachmentSchema,
   whatsappSendSchema,
   whatsappStartChatSchema,
   type WhatsappBroadcastInput,
@@ -211,7 +212,7 @@ export class WhatsappController {
   }
 
   /**
-   * Lampiran (JPEG/PDF) disimpan sementara lalu dikaitkan lewat `attachmentId` saat pengiriman dibuat. Tipe dan ukuran
+   * Lampiran disimpan sementara lalu dikaitkan lewat `attachmentId` saat pengiriman dibuat. Tipe dan ukuran
    * diperiksa dari isi file di service, jadi tidak ada filter berdasarkan nama atau tipe kiriman klien di sini.
    */
   @Post('broadcasts/attachments')
@@ -225,7 +226,7 @@ export class WhatsappController {
     @UploadedFile() file: Express.Multer.File | undefined,
     @Req() req: Request,
   ) {
-    if (!file) throw new BadRequestException('Pilih file JPEG atau PDF');
+    if (!file) throw new BadRequestException('Pilih satu berkas');
     return this.broadcasts.uploadAttachment(user, file, requestMeta(req));
   }
 
@@ -375,18 +376,34 @@ export class WhatsappController {
     return this.chats.thread(user, id);
   }
 
-  /** Gambar atau stiker pesan, dipakai langsung oleh <img> di dashboard (cookie sesi ikut terkirim). */
+  /**
+   * Gambar, stiker, atau video pesan, dipakai langsung oleh <img>/<video> di dashboard (cookie sesi ikut terkirim).
+   * Permintaan Range dilayani karena Safari tidak memutar video tanpanya.
+   */
   @Get('messages/:id/media')
   @RequirePermissions(USE)
-  async media(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+  async media(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Res() res: Response) {
     const { mimetype, data } = await this.chats.media(id);
     res.setHeader('Content-Type', mimetype);
-    res.setHeader('Content-Length', String(data.length));
-    // Tipe dari isi berkas (JPEG/PNG/GIF/WebP) dan tidak boleh ditebak ulang browser; sandbox menutup skrip.
+    res.setHeader('Accept-Ranges', 'bytes');
+    // Tipe dari isi berkas (JPEG/PNG/GIF/WebP/MP4) dan tidak boleh ditebak ulang browser; sandbox menutup skrip.
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('Cache-Control', 'private, max-age=86400');
+    // shortcut: seluruh berkas dibaca dari DB untuk tiap potongan; pindah ke object storage bila video sering diputar.
+    const range = req.range(data.length);
+    if (range === -1) {
+      res.status(416).setHeader('Content-Range', `bytes */${data.length}`);
+      return res.end();
+    }
+    if (Array.isArray(range) && range.type === 'bytes' && range.length === 1) {
+      const { start, end } = range[0]!;
+      res.status(206).setHeader('Content-Range', `bytes ${start}-${end}/${data.length}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      return res.end(data.subarray(start, end + 1));
+    }
+    res.setHeader('Content-Length', String(data.length));
     res.end(data);
   }
 
@@ -407,6 +424,24 @@ export class WhatsappController {
     @Req() req: Request,
   ) {
     return this.chats.send(user, id, body, requestMeta(req));
+  }
+
+  /** Sama seperti send, ditambah satu berkas (multipart, field `file`). Tipe dan ukuran dicek dari isinya. */
+  @Post('chats/:id/send-attachment')
+  @HttpCode(200)
+  @RequirePermissions(USE)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: BROADCAST_ATTACHMENT_MAX_BYTES, files: 1 } }),
+  )
+  sendAttachment(
+    @CurrentUser() user: RequestUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(whatsappSendAttachmentSchema)) body: WhatsappSendInput,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Req() req: Request,
+  ) {
+    if (!file) throw new BadRequestException('Pilih satu berkas');
+    return this.chats.sendAttachment(user, id, body, file, requestMeta(req));
   }
 
   // ── Super Admin ──

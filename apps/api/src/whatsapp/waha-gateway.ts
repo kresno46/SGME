@@ -8,9 +8,9 @@ export class WahaError extends Error {
   }
 }
 
-/** Lampiran untuk dikirim: gambar lewat sendImage, dokumen lewat sendFile. */
+/** Lampiran untuk dikirim: sendImage, sendVideo, sendVoice (audio, tanpa caption), atau sendFile (dokumen). */
 export interface WahaMedia {
-  kind: 'image' | 'document';
+  kind: 'image' | 'video' | 'document' | 'voice';
   mimetype: string;
   filename: string;
   data: Buffer;
@@ -263,20 +263,32 @@ export class HttpWahaGateway implements WahaGateway {
     this.path(session);
     const { status, raw } = await this.call(
       'POST',
-      media.kind === 'image' ? '/api/sendImage' : '/api/sendFile',
+      {
+        image: '/api/sendImage',
+        video: '/api/sendVideo',
+        voice: '/api/sendVoice',
+        document: '/api/sendFile',
+      }[media.kind],
       {
         body: {
           session,
           chatId,
-          caption,
+          ...(media.kind === 'voice' ? {} : { caption }),
           file: {
             mimetype: media.mimetype,
             filename: media.filename,
             data: media.data.toString('base64'),
           },
+          // Video dikirim apa adanya; audio diubah WAHA ke Opus agar menjadi voice note.
+          ...(media.kind === 'video' ? { convert: false } : {}),
+          ...(media.kind === 'voice' ? { convert: true } : {}),
         },
         // Mengunggah berkas lebih lama dari teks; waktu habis tetap berarti status tidak pasti.
-        timeoutMs: Math.max(this.timeoutMs, 60_000),
+        // Video tetap di bawah lease penjadwal (2 menit) agar penerima yang sama tidak diambil lagi.
+        timeoutMs: Math.max(
+          this.timeoutMs,
+          media.kind === 'video' || media.kind === 'voice' ? 100_000 : 60_000,
+        ),
       },
     );
     if (status < 200 || status >= 300) throw new WahaError(`http_${status}`);

@@ -9,11 +9,13 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@smge/database';
 import {
-  detectImageMime,
+  BROADCAST_ATTACHMENT_TYPES,
+  detectChatMedia,
+  BROADCAST_ASK_CONTINUE,
+  isDeclineReply,
   isExplicitOptOut,
   phoneFromJid,
   shortWhatsappMessageId,
-  WHATSAPP_MEDIA_MAX_BYTES,
 } from '@smge/shared';
 import { z } from 'zod';
 import { env } from '../config/env';
@@ -138,7 +140,9 @@ export function parseWahaMessage(raw: unknown, chatJid?: string): ParseResult {
       status: m.fromMe ? (statusFromAck(m.ack) ?? 'SENT') : 'RECEIVED',
       pushName: (m._data?.pushName || m._data?.notifyName || '').trim() || null,
       mediaUrl:
-        m.hasMedia && m.media?.mimetype?.startsWith('image/') ? (m.media.url ?? null) : null,
+        m.hasMedia && /^(image\/|video\/mp4)/.test(m.media?.mimetype ?? '')
+          ? (m.media?.url ?? null)
+          : null,
     },
   };
 }
@@ -213,6 +217,16 @@ export class WhatsappIngestService {
     return { ok: true, status: 'ignored', reason };
   }
 
+  /** Pesan terakhir kita di chat ini berisi pertanyaan "mau tetap dapat info?". */
+  private async askedToContinue(chatId: string) {
+    const last = await this.prisma.whatsappMessage.findFirst({
+      where: { chatId, direction: 'OUTBOUND', status: { not: 'FAILED' } },
+      orderBy: { sentAt: 'desc' },
+      select: { body: true },
+    });
+    return !!last?.body.includes(BROADCAST_ASK_CONTINUE);
+  }
+
   private async message(
     session: { id: string; userId: string; sessionName: string },
     raw: unknown,
@@ -230,8 +244,8 @@ export class WhatsappIngestService {
     if (
       !fromMe &&
       chat.contactPhone &&
-      isExplicitOptOut(body) &&
-      Date.now() - sentAt.getTime() < OPT_OUT_MAX_AGE_MS
+      Date.now() - sentAt.getTime() < OPT_OUT_MAX_AGE_MS &&
+      (isExplicitOptOut(body) || (isDeclineReply(body) && (await this.askedToContinue(chat.id))))
     )
       await this.dnc.addFromOptOut(session.userId, chat.contactPhone, 'WhatsApp');
     let saved: { id: string };
@@ -273,9 +287,13 @@ export class WhatsappIngestService {
   private async saveMedia(sessionName: string, messageId: string, url: string | null) {
     if (!url || !this.gateway) return;
     try {
-      const data = await this.gateway.downloadMedia(sessionName, url, WHATSAPP_MEDIA_MAX_BYTES);
+      const data = await this.gateway.downloadMedia(
+        sessionName,
+        url,
+        BROADCAST_ATTACHMENT_TYPES['video/mp4'].maxBytes,
+      );
       // Tipe dari isi berkas, bukan dari klaim WAHA.
-      const mimetype = data && detectImageMime(data);
+      const mimetype = data && detectChatMedia(data);
       if (!data || !mimetype) return;
       await this.prisma.whatsappMessageMedia.create({
         data: { messageId, mimetype, size: data.length, data },
