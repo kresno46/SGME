@@ -80,8 +80,8 @@ Pesan masuk (dan pesan yang diketik dari ponsel) yang berisi **gambar atau stike
 - **Alur:** webhook membawa `media.url` dari WAHA (`http://localhost:3000/api/files/<sesi>/<berkas>`). API mengunduh
   berkas itu dari server WAHA yang dikonfigurasi (`WAHA_BASE_URL`) dengan kunci API; host di payload **tidak pernah
   dihubungi**, dan hanya path `/api/files/<sesi ini>/<berkas>` yang diterima. Tanpa itu pesan tetap masuk sebagai penanda.
-- **Yang disimpan:** hanya JPEG, PNG, GIF, dan WebP (stiker WhatsApp = WebP), maks. 5 MB. Tipe ditentukan dari **isi**
-  berkas, bukan klaim WAHA, jadi SVG atau berkas lain yang mengaku gambar tidak disimpan. Video, suara, dan dokumen
+- **Yang disimpan:** JPEG, PNG, GIF, dan WebP (stiker WhatsApp = WebP), maks. 5 MB. Tipe ditentukan dari **isi**
+  berkas, bukan klaim WAHA, jadi SVG atau berkas lain yang mengaku gambar tidak disimpan. Video MP4 (maks. 16 MB) juga disimpan. Suara dan dokumen
   tidak diunduh.
 - **Penyimpanan:** tabel `whatsapp_message_media` (BYTEA), terpisah dari pesan supaya daftar pesan tidak memuat isi
   berkas. Ikut terhapus bersama pesan dan chat-nya. Pesan yang gambarnya gagal diunduh (WAHA mati, berkas hilang)
@@ -191,7 +191,7 @@ dashboard bersama-sama:
   atau alamat, tidak dikirim ke server dan tidak disimpan. Nilai variabel tidak masuk audit.
 - Variabel hanya datang dari file. Nomor yang diketik atau dipilih dari kontak tidak punya variabel selain `{{nama}}`.
 
-**Lampiran:** tombol _Lampirkan gambar atau PDF_ di dialog menambahkan satu berkas ke seluruh pengiriman; pesan menjadi
+**Lampiran:** tombol _Lampirkan berkas_ di dialog menambahkan satu berkas ke seluruh pengiriman; pesan menjadi
 keterangan (caption) di bawahnya.
 
 - **Tipe:** gambar apa saja yang bisa dibaca browser (JPEG, PNG, WebP, GIF, dll.) dan PDF. Server hanya menerima
@@ -201,11 +201,19 @@ keterangan (caption) di bawahnya.
   (0,9 sampai 0,6) sampai hasilnya muat 5 MB. Berkas pilihan maks. 10 MB; JPEG asli lebih dari 5 MB ditolak. Format yang
   tidak bisa dibaca browser (mis. HEIC di Chrome) ditolak dengan pesan. Klien API lain tetap harus mengirim JPEG atau
   PDF: tipe dikenali dari **isi** berkas, bukan nama atau tipe kiriman klien, jadi PNG yang dinamai `.jpg` ditolak server.
+- **Video:** **MP4** (maks. 16 MB) dikirim sebagai video, apa adanya; pakai H.264 dengan audio AAC. **MOV** (maks.
+  16 MB) dikirim sebagai **berkas**: konversi bawaan WAHA gagal pada MOV yang membawa jalur data (lazim pada rekaman
+  iPhone). Di produksi, Nginx mengizinkan 17 MB khusus untuk jalur unggah lampiran.
+- **Audio:** MP3, M4A, OGG/Opus, WAV (maks. 16 MB) dikirim sebagai **voice note** (`sendVoice` dengan `convert`, memakai
+  ffmpeg di WAHA). Voice note tidak punya caption: di chat teksnya harus kosong; di kirim terjadwal suara dikirim lebih
+  dulu lalu teksnya sebagai pesan kedua. Merekam suara langsung dari dashboard belum ada.
+- **Dokumen:** PDF, Word (doc/docx), Excel (xls/xlsx), PowerPoint (ppt/pptx), ZIP, maks. 10 MB, lewat `sendFile`.
+  Berkas tidak dibuka atau dipindai server, jadi isi berbahaya (mis. makro) tidak terdeteksi.
 - **Caption maksimal 1024 karakter** (setelah variabel dirender) bila ada lampiran; tanpa lampiran tetap 4096.
 - **Alur:** berkas diunggah dulu (`POST /whatsapp/broadcasts/attachments`) dan disimpan sementara di database, lalu
   dikaitkan lewat `attachmentId` saat pengiriman dibuat. Satu lampiran tertunda per pengguna: unggahan baru membuang
   yang lama, dan lampiran yatim lebih dari 24 jam milik siapa pun ikut dibuang saat ada unggahan.
-- **Gambar dikirim lewat `sendImage`, PDF lewat `sendFile`** (base64). Pesan tersimpan di percakapan dengan penanda
+- **Gambar dikirim lewat `sendImage`, video lewat `sendVideo`, PDF lewat `sendFile`** (base64). Pesan tersimpan di percakapan dengan penanda
   `[Lampiran: nama]` di awal.
 - **Isi berkas dihapus dari database begitu pengiriman selesai atau dibatalkan**; nama, tipe, dan ukuran tetap untuk
   riwayat. Bila berkas hilang saat giliran kirim, pengiriman dijeda (`attachment_missing`) tanpa memakai jatah chat baru.
@@ -255,7 +263,7 @@ Penerima yang tidak mengenal Anda dan melaporkan pesan adalah penyebab blokir pa
 puluhan kontak yang sudah kenal, **bukan** untuk nomor asing atau ratusan penerima: untuk itu pakai WhatsApp Business
 Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasikan di SMGE.
 
-**Belum ada:** variasi isi pesan otomatis, penjadwalan jam mulai, pemilihan penerima dari prospek CRM, lampiran lebih dari satu atau bertipe lain (PNG, video), dan konversi gambar ke JPEG. Daftar kontak tersimpan butuh sinkron kontak aktif (nomor dipindai setelah `WAHA_CONTACTS_SYNC` atau `WAHA_HISTORY_SYNC` menyala).
+**Belum ada:** variasi isi pesan otomatis, penjadwalan jam mulai, pemilihan penerima dari prospek CRM, lampiran lebih dari satu, dan konversi video. Daftar kontak tersimpan butuh sinkron kontak aktif (nomor dipindai setelah `WAHA_CONTACTS_SYNC` atau `WAHA_HISTORY_SYNC` menyala).
 
 ## Aturan yang ditegakkan
 
@@ -287,6 +295,13 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
   - Entri tercatat atas nama pemilik nomor yang menerima pesan, dengan alasan "Meminta berhenti lewat WhatsApp".
     Audit `dnc.added_by_opt_out` mencatat jumlah prospek terdampak, tanpa nomor.
   - Dicatat sebelum pesan disimpan: bila gagal, webhook gagal dan WAHA mengulang, sehingga permintaan tidak hilang.
+- **Tanya "mau tetap dapat info?"** (kirim terjadwal, aktif secara bawaan, bisa dimatikan per pengiriman). Menambah
+  "Mau tetap dapat info dari kami? Balas 1 untuk Ya, 2 untuk Tidak." di akhir pesan. Balasan utuh "2" atau "tidak"
+  memasukkan nomor ke DNC dengan aturan yang sama seperti "stop", **hanya** bila pesan terakhir kita di chat itu memuat
+  pertanyaan tersebut. Ini balasan teks biasa, bukan tombol "Penawaran dan pengumuman" milik WhatsApp.
+- **Penerima yang diam** dilewati kirim terjadwal selama 7 hari, dan tidak dikirimi lagi setelah 2 kiriman tanpa
+  balasan, sampai ia membalas. Dihitung gabungan semua nomor dan pengguna, termasuk kiriman sebelum aturan ini ada.
+  Balasan manual di tab Chat tidak terkena.
 - **Pembatas kirim** di memori proses: jeda minimum + acak antar pesan per nomor, dan batas per menit per chat dan
   per nomor (429). Dengan beberapa replika API, batas berlaku per replika.
 - **Status koneksi.** Dari webhook `session.status` dan worker (tiap menit). Nomor yang turun dari `WORKING` bukan
@@ -327,7 +342,7 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
 
 ## Keterbatasan
 
-- Chat menampilkan teks, gambar, dan stiker. Video, suara, dokumen, dan lokasi tetap penanda `[Lampiran: …]`. Mengirim lampiran saat membalas, balasan-kutipan, dan indikator mengetik belum ada. Lampiran hanya untuk kirim terjadwal.
+- Chat menampilkan teks, gambar, stiker, dan video MP4. Suara, dokumen, dan lokasi tetap penanda `[Lampiran: …]`. Balasan di tab Chat bisa membawa satu lampiran (`POST /whatsapp/chats/:id/send-attachment`, jenis dan batas ukuran sama dengan kirim terjadwal; keterangan opsional). Di chat bisa dipilih sampai 10 berkas sekaligus; dikirim berurutan sebagai pesan terpisah, keterangan menempel pada berkas pertama yang bukan suara, dan dashboard menunggu bila kena jeda kirim. Kirim terjadwal tetap satu lampiran. Gambar dan video (MP4, maks. 16 MB) dari balasan chat maupun dari pelanggan disimpan di database dan tampil atau bisa diputar di chat; PDF tampil sebagai penanda. Video dari kirim terjadwal **tidak** disimpan (akan tergandakan per penerima). Video menambah ukuran database dengan cepat, dan belum ada pembersihan terpisah untuknya. Balasan-kutipan dan indikator mengetik belum ada.
 - Memulai chat satu per satu dari kontak ponsel atau nomor yang diketik; belum ada pemilihan dari prospek CRM.
 - Bentuk respons kontak WAHA (`/api/contacts/all`) mengikuti dokumentasi dan diuji dengan server tiruan; endpoint
   asli baru terverifikasi menolak (400) saat store mati. Cek `/api/contacts/check-exists` terverifikasi pada WAHA asli.

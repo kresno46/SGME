@@ -91,6 +91,19 @@ server {
         proxy_pass http://smge_api;
     }
 
+    # Lampiran kirim terjadwal WhatsApp: video maks. 16 MB di aplikasi
+    location = /api/whatsapp/broadcasts/attachments {
+        client_max_body_size 17m;
+        proxy_pass http://smge_api;
+    }
+
+    # Balasan chat WhatsApp berlampiran: unggah lalu tunggu WAHA mengirim
+    location ~ ^/api/whatsapp/chats/[^/]+/send-attachment$ {
+        client_max_body_size 17m;
+        proxy_read_timeout 120s;
+        proxy_pass http://smge_api;
+    }
+
     location /api/ {
         proxy_pass http://smge_api;
     }
