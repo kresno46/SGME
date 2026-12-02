@@ -1552,9 +1552,15 @@ describe('WhatsApp (WAHA)', () => {
     const create = (b: object, who: Session = operator) => post(who, '/broadcasts', b);
     /** Jam buatan: tiap putaran maju 61 detik, melewati jeda acak maksimal (60 detik). */
     let clock = new Date();
+    /** Jam kirim dimatikan di sini supaya tes tidak bergantung pada hari dan jam dijalankannya. */
+    let window: jest.SpyInstance;
     beforeEach(() => {
       clock = new Date(Date.now() + 10_000);
+      window = jest
+        .spyOn(svc() as unknown as { windowOpensAt: () => Date | null }, 'windowOpensAt')
+        .mockReturnValue(null);
     });
+    afterEach(() => window.mockRestore());
     const tick = async () => {
       const r = await svc().tick(clock);
       clock = new Date(clock.getTime() + 61_000);
@@ -1602,6 +1608,25 @@ describe('WhatsApp (WAHA)', () => {
       });
       expect(audit.metadata).toMatchObject({ recipients: 2, consentConfirmed: true });
       expect(JSON.stringify(audit)).not.toMatch(/6281111111111|ada info baru/);
+    });
+
+    it('di luar jam kirim tidak mengirim dan menjadwalkan ulang ke saat jendela dibuka', async () => {
+      const n = await working();
+      const { body: b } = await create(body(n.id)).expect(200);
+      const opensAt = new Date(clock.getTime() + 10 * 3600_000);
+      window.mockReturnValue(opensAt);
+
+      await tick();
+      expect(waha.sent).toHaveLength(0);
+      const waiting = await row(b.id);
+      expect(waiting.status).toBe('RUNNING');
+      expect(waiting.nextSendAt!.getTime()).toBeGreaterThanOrEqual(opensAt.getTime());
+      expect(waiting.nextSendAt!.getTime()).toBeLessThanOrEqual(opensAt.getTime() + 300_000);
+
+      window.mockReturnValue(null);
+      clock = new Date(waiting.nextSendAt!.getTime() + 1000);
+      await tick();
+      expect(waha.sent).toHaveLength(1);
     });
 
     it('mengirim bertahap, satu penerima per putaran, dengan personalisasi dan jeda acak', async () => {

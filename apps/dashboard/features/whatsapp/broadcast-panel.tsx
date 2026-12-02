@@ -76,6 +76,7 @@ import {
   useSessions,
   useWhatsappConfig,
 } from './api';
+import { useTemplates } from '@/features/outbound/api';
 import { ATTACHMENT_ACCEPT, formatSize, prepareAttachment } from './attachment-file';
 
 const STATUS: Record<
@@ -512,6 +513,7 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
+  const { data: templates } = useTemplates(true);
   const [list, setList] = useState('');
   const [picked, setPicked] = useState<Picked>({});
   const [consent, setConsent] = useState(false);
@@ -553,6 +555,9 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
     withVars,
     attachment ? WHATSAPP_CAPTION_MAX_LENGTH : undefined,
   );
+  // Isian manual dari template, mis. [NAMA KAMU]: server tidak mengenalnya, jadi akan terkirim apa adanya.
+  const unfilled = finalMessage.match(/\[[A-Z][A-Z ]*\]/)?.[0];
+  if (unfilled) problems.push(`Ganti ${unfilled} dengan isi sebenarnya`);
   if (finalMessage.length > WHATSAPP_BROADCAST_MAX_MESSAGE)
     problems.push(
       `Pesan melebihi ${WHATSAPP_BROADCAST_MAX_MESSAGE} karakter bersama pertanyaannya`,
@@ -610,7 +615,8 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
           <DialogTitle>Kirim terjadwal baru</DialogTitle>
           <DialogDescription>
             Satu pesan ke daftar kecil orang yang Anda kenal. Dikirim bertahap dengan jeda acak,
-            bukan sekaligus.
+            bukan sekaligus. Hanya berjalan Senin sampai Sabtu pukul 08.00–18.00 WIB di luar hari
+            libur; di luar jam itu menunggu otomatis.
           </DialogDescription>
         </DialogHeader>
         {working.length === 0 ? (
@@ -643,6 +649,34 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
                 maxLength={80}
               />
             </div>
+            {!!templates?.length && (
+              <div className="space-y-1.5">
+                <Label>Pilih template</Label>
+                {/* value selalu kosong supaya template yang sama bisa dipilih ulang. */}
+                <Select
+                  value=""
+                  onValueChange={(id) => {
+                    const t = templates.find((x) => x.id === id);
+                    if (t) setMessage(t.content);
+                  }}
+                >
+                  <SelectTrigger aria-label="Template pesan">
+                    <SelectValue placeholder="Tulis sendiri atau pilih template" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {templates.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Memilih template mengganti isi kolom Pesan. Daftarnya diatur di menu Outbound, tab
+                  Template.
+                </p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="bc-message">Pesan</Label>
               <Textarea

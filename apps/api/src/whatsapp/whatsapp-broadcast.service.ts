@@ -38,6 +38,7 @@ import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { checkAttachment, cleanFilename } from './attachment';
 import { csvSafe, toCsv } from './csv';
+import { nextSendWindow } from './send-window';
 import type { WahaMedia } from './waha-gateway';
 import { WhatsappChatService } from './whatsapp-chat.service';
 
@@ -75,6 +76,7 @@ const messageOf = (e: HttpException) => {
  * Kirim terjadwal satu pesan ke daftar kecil penerima terpilih. Bukan blast massal:
  *
  * - Penerima maksimal WAHA_BROADCAST_MAX_RECIPIENTS, dan pemilik wajib mengonfirmasi bahwa semuanya mengenalnya.
+ * - Hanya berjalan Senin sampai Sabtu 08.00–18.00 WIB di luar libur nasional; di luar itu menunggu.
  * - Satu pesan per putaran dengan jeda acak; batas WAHA_BROADCAST_PER_DAY per nomor per hari, sisanya lanjut besok.
  * - Setiap penerima memakai alur "chat baru" lalu "kirim" yang sama dengan pengiriman manual, jadi cek terdaftar di
  *   WhatsApp, daftar larangan kontak, permintaan "stop", batas chat baru, dan pembatas kirim ikut berlaku.
@@ -493,6 +495,13 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
       return true;
     }
 
+    const opensAt = this.windowOpensAt(now);
+    if (opensAt) {
+      // Diberi sebaran sampai 5 menit supaya beberapa blast tidak serentak saat jendela dibuka.
+      await this.setNext(id, new Date(opensAt.getTime() + Math.random() * 300_000));
+      return true;
+    }
+
     const sentToday = await this.prisma.whatsappBroadcastRecipient.count({
       where: {
         status: 'SENT',
@@ -554,6 +563,10 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
     const last = unanswered[0]?.sentAt;
     const since = now.getTime() - BROADCAST_SILENCE_DAYS * 86_400_000;
     return last && last.getTime() > since ? 'cooldown' : null;
+  }
+
+  private windowOpensAt(now: Date) {
+    return nextSendWindow(now, env().WAHA_BROADCAST_HOLIDAYS);
   }
 
   private tomorrow(now: Date) {

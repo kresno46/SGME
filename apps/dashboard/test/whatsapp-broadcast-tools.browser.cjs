@@ -178,6 +178,17 @@ async function main() {
           },
           body: '\uFEFFNomor,Nama,Status,Keterangan,Waktu kirim (WIB)\n',
         });
+      if (path === '/message-templates')
+        return route.fulfill({
+          json: [
+            {
+              id: 'tpl-1',
+              name: 'Akun demo: sopan',
+              lane: 'OUTBOUND',
+              content: 'Halo {{nama}}, saya [NAMA KAMU] dari perusahaan uji.',
+            },
+          ],
+        });
       return route.fulfill({ json: {} });
     });
 
@@ -259,6 +270,11 @@ async function main() {
 
     // 6. Persetujuan tetap wajib sebelum mengirim; setelah dicentang, payload hanya berisi yang tersisa.
     await dialog.getByLabel('Nama (hanya untuk Anda)').fill('Tes impor');
+    // Template mengisi kolom Pesan; isian [..] yang belum diganti ditolak.
+    await dialog.getByRole('combobox', { name: 'Template pesan' }).click();
+    await page.getByRole('option', { name: 'Akun demo: sopan' }).click();
+    assert.match(await dialog.getByLabel('Pesan', { exact: true }).inputValue(), /\[NAMA KAMU\]/);
+    await dialog.getByRole('alert').getByText('Ganti [NAMA KAMU] dengan isi sebenarnya').waitFor();
     await dialog.getByLabel('Pesan', { exact: true }).fill('Halo {{nama}}, ada info baru');
     const submit = dialog.getByRole('button', { name: 'Mulai kirim' });
     assert.equal(await submit.isEnabled(), false);

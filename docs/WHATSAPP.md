@@ -245,6 +245,14 @@ kutip agar Excel tidak menjalankannya. Hanya pemilik yang bisa mengunduh; audit 
 **Aturan:**
 
 - **Maksimal `WAHA_BROADCAST_MAX_RECIPIENTS` penerima** (default 50) per pengiriman. Nomor dinormalisasi dan didedupe.
+- **Jam kirim:** hanya Senin sampai Sabtu pukul 08.00–18.00 **WIB**, di luar libur nasional (mengacu batas jam di
+  POJK 22/2023 Pasal 39). Di luar itu pengiriman menunggu lalu lanjut sendiri. Libur 1 Januari, 1 Mei, 1 Juni,
+  17 Agustus, dan 25 Desember sudah dikenali; libur lain **wajib diisi** di `WAHA_BROADCAST_HOLIDAYS`
+  (`YYYY-MM-DD`, dipisah koma). Penerima di WITA/WIT menerima 1 sampai 2 jam lebih malam. Kirim manual dari chat
+  tidak dibatasi.
+- **Template:** "Pilih template" mengisi kolom Pesan dari template aktif (menu Outbound, tab Template; butuh izin
+  `outreach:work`). Kirim terjadwal hanya mengenal `{{nama}}` dan kolom dari file penerima, jadi template berisi
+  `{{akun}}` atau `{{link}}` perlu disunting. Isian manual seperti `[NAMA KAMU]` harus diganti sebelum bisa dikirim.
 - **Bertahap:** satu penerima per putaran dengan jeda acak `WAHA_BROADCAST_MIN/MAX_DELAY_SECONDS` (20 sampai 60 detik).
 - **Batas harian per nomor:** `WAHA_BROADCAST_PER_DAY` (default 30, hari WIB). Sisanya lanjut otomatis keesokan harinya.
 - **Setiap penerima melewati alur "Chat baru" lalu "kirim" yang sama dengan pengiriman manual**, jadi ikut berlaku: cek

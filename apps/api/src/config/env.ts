@@ -135,6 +135,17 @@ const envSchema = z.object({
   WAHA_BROADCAST_PER_DAY: z.coerce.number().int().min(1).max(500).default(30),
   WAHA_BROADCAST_MIN_DELAY_SECONDS: z.coerce.number().int().min(5).max(3600).default(20),
   WAHA_BROADCAST_MAX_DELAY_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
+  /** Libur nasional bertanggal tidak tetap (YYYY-MM-DD dipisah koma): kirim terjadwal tidak berjalan pada hari itu */
+  WAHA_BROADCAST_HOLIDAYS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((d) => d.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal YYYY-MM-DD'))),
   /** Batas chat baru yang dimulai dari SMGE per nomor per hari (WIB); melindungi nomor dari blokir */
   WAHA_NEW_CHATS_PER_DAY: z.coerce.number().int().min(1).max(500).default(20),
   WAHA_SEND_MIN_INTERVAL_MS: z.coerce.number().int().min(0).max(60_000).default(1200),
