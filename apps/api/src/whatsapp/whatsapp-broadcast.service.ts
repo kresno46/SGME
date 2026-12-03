@@ -12,8 +12,6 @@ import {
 import type { Prisma, WhatsappBroadcast } from '@smge/database';
 import {
   BROADCAST_ATTACHMENT_TYPES,
-  BROADCAST_MAX_UNANSWERED,
-  BROADCAST_SILENCE_DAYS,
   PERMISSIONS,
   broadcastReasonText,
   broadcastUsedVars,
@@ -80,8 +78,6 @@ const messageOf = (e: HttpException) => {
  * - Satu pesan per putaran dengan jeda acak; batas WAHA_BROADCAST_PER_DAY per nomor per hari, sisanya lanjut besok.
  * - Setiap penerima memakai alur "chat baru" lalu "kirim" yang sama dengan pengiriman manual, jadi cek terdaftar di
  *   WhatsApp, daftar larangan kontak, permintaan "stop", batas chat baru, dan pembatas kirim ikut berlaku.
- * - Penerima yang belum membalas dilewati selama BROADCAST_SILENCE_DAYS hari, dan seterusnya setelah
- *   BROADCAST_MAX_UNANSWERED kiriman tanpa balasan (gabungan semua nomor dan pengguna).
  * - Tiga kegagalan berturut-turut menjeda blast otomatis (tanda nomor bermasalah), bukan terus mencoba.
  * - Idempoten per penerima (clientMessageId), aman terhadap proses yang mati di tengah jalan.
  */
@@ -533,36 +529,10 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
       sessionId: 'broadcast',
       twoFactorEnabled: owner.twoFactorEnabled,
     };
-    // Di luar cakupan data pemilik: balasan dan kiriman ke nomor ini dari pengguna mana pun ikut dihitung.
-    const silent = await this.silenceReason(r.phone, now);
     // Mengikuti cakupan data pemilik, seperti permintaan HTTP biasa.
-    const outcome: Outcome = silent
-      ? { kind: 'skipped', reason: silent }
-      : await dataScope.run(actor, () => this.deliver(b, r, actor));
+    const outcome: Outcome = await dataScope.run(actor, () => this.deliver(b, r, actor));
     await this.apply(b, r.id, outcome, now);
     return true;
-  }
-
-  /** Alasan melewati penerima yang belum membalas kiriman sebelumnya, atau null bila boleh dikirim. */
-  private async silenceReason(phone: string, now: Date) {
-    const reply = await this.prisma.whatsappMessage.findFirst({
-      where: {
-        direction: 'INBOUND',
-        chat: { OR: [{ contactPhone: phone }, { chatId: `${phone}@c.us` }] },
-      },
-      orderBy: { sentAt: 'desc' },
-      select: { sentAt: true },
-    });
-    const unanswered = await this.prisma.whatsappBroadcastRecipient.findMany({
-      where: { phone, status: 'SENT', sentAt: { gt: reply?.sentAt ?? new Date(0) } },
-      orderBy: { sentAt: 'desc' },
-      take: BROADCAST_MAX_UNANSWERED,
-      select: { sentAt: true },
-    });
-    if (unanswered.length >= BROADCAST_MAX_UNANSWERED) return 'no_reply_limit';
-    const last = unanswered[0]?.sentAt;
-    const since = now.getTime() - BROADCAST_SILENCE_DAYS * 86_400_000;
-    return last && last.getTime() > since ? 'cooldown' : null;
   }
 
   private windowOpensAt(now: Date) {

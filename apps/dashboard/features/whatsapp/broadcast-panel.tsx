@@ -12,8 +12,6 @@ import {
   type BroadcastVars,
   type ExtractedRecipient,
   BROADCAST_ASK_CONTINUE,
-  BROADCAST_MAX_UNANSWERED,
-  BROADCAST_SILENCE_DAYS,
 } from '@smge/shared';
 import type {
   WhatsappAttachmentDto,
@@ -783,9 +781,7 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
                 Perkiraan selesai ±{minutes} menit (jeda {cfg.minDelaySeconds} sampai{' '}
                 {cfg.maxDelaySeconds} detik). Batas {cfg.perDay} pesan per nomor per hari
                 {days > 1 ? `, jadi berlangsung ${days} hari` : ''}. Nomor di daftar larangan kontak
-                dan yang pernah minta berhenti dilewati otomatis. Yang belum membalas kiriman
-                sebelumnya dilewati selama {BROADCAST_SILENCE_DAYS} hari, dan tidak dikirimi lagi
-                setelah {BROADCAST_MAX_UNANSWERED} kali tanpa balasan.
+                dan yang pernah minta berhenti dilewati otomatis.
               </p>
             )}
             <label className="flex items-start gap-2.5 text-sm">

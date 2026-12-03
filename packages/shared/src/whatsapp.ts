@@ -165,10 +165,6 @@ export function isDeclineReply(text: string): boolean {
   return cleaned === '2' || cleaned === 'tidak';
 }
 
-/** Penerima yang belum membalas tidak dikirimi lagi selama masa jeda, dan berhenti setelah sekian kiriman. */
-export const BROADCAST_SILENCE_DAYS = 7;
-export const BROADCAST_MAX_UNANSWERED = 2;
-
 /** ID pesan WAHA bisa berbentuk `true_628…@c.us_3EB0…`; sendText hanya mengembalikan bagian terakhir. */
 export function shortWhatsappMessageId(id: string): string {
   const i = id.lastIndexOf('_');
@@ -432,8 +428,9 @@ const BROADCAST_REASON_TEXT: Record<string, string> = {
   not_registered: 'Tidak terdaftar di WhatsApp',
   self: 'Nomor Anda sendiri',
   cancelled: 'Dibatalkan',
-  cooldown: `Belum membalas, masih masa jeda ${BROADCAST_SILENCE_DAYS} hari`,
-  no_reply_limit: `Sudah ${BROADCAST_MAX_UNANSWERED} kali dikirimi tanpa balasan`,
+  // Alasan lama dari aturan jeda yang sudah dihapus; baris lama di database masih memakainya.
+  cooldown: 'Belum membalas kiriman sebelumnya',
+  no_reply_limit: 'Belum membalas kiriman sebelumnya',
 };
 
 /** Alasan penerima dilewati/gagal dalam bahasa pengguna; dipakai tampilan dan laporan unduhan. */

@@ -314,9 +314,9 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
   "Mau tetap dapat info dari kami? Balas 1 untuk Ya, 2 untuk Tidak." di akhir pesan. Balasan utuh "2" atau "tidak"
   memasukkan nomor ke DNC dengan aturan yang sama seperti "stop", **hanya** bila pesan terakhir kita di chat itu memuat
   pertanyaan tersebut. Ini balasan teks biasa, bukan tombol "Penawaran dan pengumuman" milik WhatsApp.
-- **Penerima yang diam** dilewati kirim terjadwal selama 7 hari, dan tidak dikirimi lagi setelah 2 kiriman tanpa
-  balasan, sampai ia membalas. Dihitung gabungan semua nomor dan pengguna, termasuk kiriman sebelum aturan ini ada.
-  Balasan manual di tab Chat tidak terkena.
+- **Penerima yang belum membalas tetap dikirimi** kirim terjadwal; tidak ada jeda atau batas jumlah kiriman. Yang dilewati
+  hanya nomor di daftar larangan kontak (termasuk yang membalas 2 atau ketik stop) dan nomor sendiri. Konsekuensinya
+  nomor yang tidak menjawab bisa dikirimi berkali-kali, yang menaikkan risiko dilaporkan dan nomor diblokir WhatsApp.
 - **Pembatas kirim** di memori proses: jeda minimum + acak antar pesan per nomor, dan batas per menit per chat dan
   per nomor (429). Dengan beberapa replika API, batas berlaku per replika.
 - **Status koneksi.** Dari webhook `session.status` dan worker (tiap menit). Nomor yang turun dari `WORKING` bukan

@@ -1889,7 +1889,7 @@ describe('WhatsApp (WAHA)', () => {
       expect((await root.agent.get('/api/whatsapp/opt-outs').expect(200)).body).toEqual([]);
     });
 
-    it('yang belum membalas: jeda 7 hari, berhenti setelah 2 kali, terbuka lagi bila membalas', async () => {
+    it('yang belum membalas tetap dikirimi; hanya larangan kontak yang dilewati', async () => {
       const n = await working();
       const send = async () => {
         const { body: b } = await create(
@@ -1899,21 +1899,8 @@ describe('WhatsApp (WAHA)', () => {
         const [r] = await recipients(b.id);
         return r.status === 'SENT' ? 'SENT' : r.reason;
       };
-      const age = () =>
-        prisma.whatsappBroadcastRecipient.updateMany({
-          where: { status: 'SENT' },
-          data: { sentAt: new Date(Date.now() - 8 * 86_400_000) },
-        });
-
       expect(await send()).toBe('SENT');
-      expect(await send()).toBe('cooldown');
-      await age();
       expect(await send()).toBe('SENT');
-      await age();
-      expect(await send()).toBe('no_reply_limit');
-      await hook('message', inbound('R1', 'halo', { from: '6281111111111@c.us' }), {
-        key: n.name,
-      });
       expect(await send()).toBe('SENT');
       expect(waha.sent).toHaveLength(3);
     });
