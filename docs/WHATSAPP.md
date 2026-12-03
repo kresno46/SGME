@@ -302,6 +302,10 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
     ternyata ingin lanjut atau "stop" itu salah paham.
   - Entri tercatat atas nama pemilik nomor yang menerima pesan, dengan alasan "Meminta berhenti lewat WhatsApp".
     Audit `dnc.added_by_opt_out` mencatat jumlah prospek terdampak, tanpa nomor.
+  - Tab **Berhenti dihubungi** di halaman WhatsApp mendaftar nomor yang menolak, dengan cara menolaknya ("Membalas 2",
+    "Mengetik stop"; entri lama tanpa keterangan tampil "Meminta berhenti"), sejak kapan, dan sudah berapa lama. Larangan
+    **tidak punya batas waktu** ("Selamanya"), jadi tidak ada hitungan mundur. Pengguna biasa hanya melihat nomor yang
+    menolak lewat nomornya sendiri; Super Admin melihat semua. Paling banyak 200 terbaru.
   - Dicatat sebelum pesan disimpan: bila gagal, webhook gagal dan WAHA mengulang, sehingga permintaan tidak hilang.
 - **Tanya "mau tetap dapat info?"** (kirim terjadwal, aktif secara bawaan, bisa dimatikan per pengiriman). Menambah
   "Mau tetap dapat info dari kami? Balas 1 untuk Ya, 2 untuk Tidak." di akhir pesan. Balasan utuh "2" atau "tidak"

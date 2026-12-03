@@ -6,6 +6,7 @@ import type {
   WhatsappChatListDto,
   WhatsappContactsDto,
   WhatsappConfigDto,
+  WhatsappOptOutDto,
   WhatsappSendResultDto,
   WhatsappSessionDto,
   WhatsappThreadDto,
@@ -179,6 +180,14 @@ export function useSend(chatId: string) {
       void qc.invalidateQueries({ queryKey: [...KEY, 'thread', chatId] });
       void qc.invalidateQueries({ queryKey: [...KEY, 'chats'] });
     },
+  });
+}
+
+export function useOptOuts() {
+  return useQuery({
+    queryKey: [...KEY, 'opt-outs'],
+    queryFn: () => api.get<WhatsappOptOutDto[]>('/whatsapp/opt-outs'),
+    refetchInterval: 60_000,
   });
 }
 

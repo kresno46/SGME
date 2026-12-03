@@ -46,6 +46,7 @@ import {
   SkipCsrf,
 } from '../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import { DncService } from '../leads/dnc.service';
 import { LeadsModule } from '../leads/leads.module';
 import { requestMeta } from '../common/utils/request';
 import {
@@ -70,6 +71,7 @@ export class WhatsappController {
     private readonly chats: WhatsappChatService,
     private readonly history: WhatsappHistoryService,
     private readonly broadcasts: WhatsappBroadcastService,
+    private readonly dnc: DncService,
   ) {}
 
   @Get('config')
@@ -442,6 +444,14 @@ export class WhatsappController {
   ) {
     if (!file) throw new BadRequestException('Pilih satu berkas');
     return this.chats.sendAttachment(user, id, body, file, requestMeta(req));
+  }
+
+  // ── Nomor yang menolak dihubungi ──
+
+  @Get('opt-outs')
+  @RequirePermissions(USE)
+  optOuts(@CurrentUser() user: RequestUser) {
+    return this.dnc.whatsappOptOuts(user);
   }
 
   // ── Super Admin ──

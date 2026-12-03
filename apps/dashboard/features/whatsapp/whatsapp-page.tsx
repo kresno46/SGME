@@ -1,6 +1,6 @@
 'use client';
 
-import { BellOff, MessageCircle, Send, Smartphone, Users } from 'lucide-react';
+import { BellOff, MessageCircle, Send, Smartphone, UserX, Users } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { EmptyState, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/overlays';
@@ -11,8 +11,9 @@ import { useSessions, useWhatsappConfig } from './api';
 import { BroadcastPanel } from './broadcast-panel';
 import { Inbox } from './inbox';
 import { NumbersPanel } from './numbers-panel';
+import { OptOutsPanel } from './opt-outs-panel';
 
-const TABS = ['chat', 'numbers', 'broadcast', 'admin'] as const;
+const TABS = ['chat', 'numbers', 'broadcast', 'optouts', 'admin'] as const;
 
 export function WhatsappPage() {
   const { user } = useAuth();
@@ -90,6 +91,9 @@ export function WhatsappPage() {
               <Send /> Kirim terjadwal
             </TabsTrigger>
           )}
+          <TabsTrigger value="optouts">
+            <UserX /> Berhenti dihubungi
+          </TabsTrigger>
           {isSuperAdmin && (
             <TabsTrigger value="admin">
               <Users /> Semua nomor
@@ -107,6 +111,9 @@ export function WhatsappPage() {
             <BroadcastPanel />
           </TabsContent>
         )}
+        <TabsContent value="optouts" className="mt-4">
+          <OptOutsPanel />
+        </TabsContent>
         {isSuperAdmin && (
           <TabsContent value="admin" className="mt-4">
             <AdminSessions />

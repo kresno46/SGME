@@ -869,6 +869,17 @@ export interface WhatsappAdminSessionDto {
   chatCount: number;
 }
 
+/** Nomor yang menolak dihubungi lewat WhatsApp. Larangan tidak punya batas waktu: berlaku sampai dicabut manual. */
+export interface WhatsappOptOutDto {
+  id: string;
+  phone: string;
+  name: string | null;
+  /** decline = membalas 2 atas pertanyaan "mau tetap dapat info?", stop = mengetik stop, unknown = data lama */
+  kind: 'decline' | 'stop' | 'unknown';
+  /** Sejak kapan nomor ini tidak dihubungi */
+  since: string;
+}
+
 export interface WhatsappChatDto {
   id: string;
   contactName: string | null;

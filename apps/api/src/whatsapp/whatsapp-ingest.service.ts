@@ -13,6 +13,7 @@ import {
   detectChatMedia,
   BROADCAST_ASK_CONTINUE,
   isDeclineReply,
+  OPT_OUT_SOURCE,
   isExplicitOptOut,
   phoneFromJid,
   shortWhatsappMessageId,
@@ -241,13 +242,14 @@ export class WhatsappIngestService {
     const chat = await this.ensureChat(session, jid, altJid);
     // Sebelum pesan disimpan: bila gagal, webhook 500 dan WAHA mengulang; setelah disimpan, ulangan dianggap
     // duplikat dan permintaan berhenti ini hilang. addFromOptOut idempoten, jadi event ganda tidak masalah.
-    if (
-      !fromMe &&
-      chat.contactPhone &&
-      Date.now() - sentAt.getTime() < OPT_OUT_MAX_AGE_MS &&
-      (isExplicitOptOut(body) || (isDeclineReply(body) && (await this.askedToContinue(chat.id))))
-    )
-      await this.dnc.addFromOptOut(session.userId, chat.contactPhone, 'WhatsApp');
+    if (!fromMe && chat.contactPhone && Date.now() - sentAt.getTime() < OPT_OUT_MAX_AGE_MS) {
+      const source = isExplicitOptOut(body)
+        ? OPT_OUT_SOURCE.stop
+        : isDeclineReply(body) && (await this.askedToContinue(chat.id))
+          ? OPT_OUT_SOURCE.decline
+          : null;
+      if (source) await this.dnc.addFromOptOut(session.userId, chat.contactPhone, source);
+    }
     let saved: { id: string };
     try {
       saved = await this.prisma.whatsappMessage.create({

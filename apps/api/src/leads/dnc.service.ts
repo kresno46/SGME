@@ -2,12 +2,14 @@ import { ownerScope, scopeUser } from '../common/data-scope';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { ContactChannel, Prisma } from '@smge/database';
 import {
+  OPT_OUT_REASON_PREFIX,
+  OPT_OUT_SOURCE,
   normalizeEmail,
   normalizePhone,
   normalizeTikTokUsername,
   type DncEntryInput,
 } from '@smge/shared';
-import type { DncEntryDto } from '@smge/types';
+import type { DncEntryDto, WhatsappOptOutDto } from '@smge/types';
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/decorators/auth.decorators';
 import { paginate, RequestMeta } from '../common/utils/request';
@@ -103,6 +105,46 @@ export class DncService {
       createdAt: r.createdAt.toISOString(),
     }));
     return paginate(items, total, q.page, q.pageSize);
+  }
+
+  /**
+   * Nomor yang menolak dihubungi lewat WhatsApp, terbaru dulu. Pengguna biasa hanya melihat yang masuk lewat nomornya
+   * sendiri; Super Admin melihat semua. Nama diambil dari chat nomor itu bila ada.
+   */
+  async whatsappOptOuts(user: RequestUser): Promise<WhatsappOptOutDto[]> {
+    const rows = await this.prisma.doNotContactEntry.findMany({
+      where: {
+        channel: 'PHONE',
+        reason: { startsWith: OPT_OUT_REASON_PREFIX },
+        ...(user.role === 'SUPER_ADMIN' ? {} : { addedById: user.id }),
+      },
+      orderBy: { createdAt: 'desc' },
+      // shortcut: 200 terbaru tanpa halaman; tambahkan paginasi bila daftarnya lebih panjang dari itu.
+      take: 200,
+    });
+    const chats = await this.prisma.whatsappChat.findMany({
+      where: {
+        contactPhone: { in: rows.map((r) => r.valueNormalized) },
+        contactName: { not: null },
+        ...(user.role === 'SUPER_ADMIN' ? {} : { ownerId: user.id }),
+      },
+      orderBy: { lastMessageAt: { sort: 'desc', nulls: 'last' } },
+      select: { contactPhone: true, contactName: true },
+    });
+    const names = new Map<string, string>();
+    for (const c of chats)
+      if (c.contactPhone && !names.has(c.contactPhone)) names.set(c.contactPhone, c.contactName!);
+    return rows.map((r) => ({
+      id: r.id,
+      phone: r.valueNormalized,
+      name: names.get(r.valueNormalized) ?? null,
+      kind: r.reason?.includes(OPT_OUT_SOURCE.decline)
+        ? 'decline'
+        : r.reason?.includes(OPT_OUT_SOURCE.stop)
+          ? 'stop'
+          : 'unknown',
+      since: r.createdAt.toISOString(),
+    }));
   }
 
   /** Menambah entri manual dan menandai seluruh prospek yang cocok. */

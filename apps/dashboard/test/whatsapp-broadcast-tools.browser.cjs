@@ -178,6 +178,25 @@ async function main() {
           },
           body: '\uFEFFNomor,Nama,Status,Keterangan,Waktu kirim (WIB)\n',
         });
+      if (path === '/whatsapp/opt-outs')
+        return route.fulfill({
+          json: [
+            {
+              id: 'oo-1',
+              phone: '6281111111111',
+              name: 'Budi',
+              kind: 'decline',
+              since: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+            },
+            {
+              id: 'oo-2',
+              phone: '6281222222222',
+              name: null,
+              kind: 'stop',
+              since: new Date(Date.now() - 5 * 3_600_000).toISOString(),
+            },
+          ],
+        });
       if (path === '/message-templates')
         return route.fulfill({
           json: [
@@ -470,6 +489,18 @@ async function main() {
     assert.ok(overflow.dialog <= 0, `dialog meluap horizontal ${overflow.dialog}px`);
     await page.keyboard.press('Escape');
     await mobile.waitFor({ state: 'hidden' });
+
+    // 9. Tab "Berhenti dihubungi": siapa yang menolak, caranya, dan sudah berapa lama (tanpa batas waktu).
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${baseURL}/whatsapp?tab=optouts`);
+    const row = page.getByRole('row', { name: /Budi/ });
+    await row.waitFor();
+    assert.match(await row.innerText(), /Membalas 2/);
+    assert.match(await row.innerText(), /3 hari/);
+    assert.match(await row.innerText(), /Selamanya/);
+    const stopRow = page.getByRole('row', { name: /6281222222222/ });
+    assert.match(await stopRow.innerText(), /Mengetik stop/);
+    assert.match(await stopRow.innerText(), /5 jam/);
 
     // Satu-satunya error konsol yang diharapkan: dua respons 400 yang sengaja disimulasikan (import gagal, lampiran ditolak).
     const unexpected = errors.filter((e) => !/status of 400/.test(e));

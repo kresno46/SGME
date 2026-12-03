@@ -146,6 +146,14 @@ export function isExplicitOptOut(text: string): boolean {
 export const BROADCAST_ASK_CONTINUE =
   'Mau tetap dapat info dari kami? Balas 1 untuk Ya, 2 untuk Tidak.';
 
+/** Sumber yang ditulis di alasan larangan kontak, supaya daftar "berhenti dihubungi" tahu cara orang itu menolak. */
+export const OPT_OUT_SOURCE = {
+  stop: 'WhatsApp (ketik stop)',
+  decline: 'WhatsApp (balas 2)',
+} as const;
+/** Awal alasan semua larangan yang berasal dari WhatsApp, termasuk yang lama tanpa keterangan cara. */
+export const OPT_OUT_REASON_PREFIX = 'Meminta berhenti lewat WhatsApp';
+
 export function isDeclineReply(text: string): boolean {
   const cleaned = cleanOptOut(text);
   return cleaned === '2' || cleaned === 'tidak';

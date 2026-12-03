@@ -952,7 +952,7 @@ describe('WhatsApp (WAHA)', () => {
       });
       expect(entry).toMatchObject({
         addedById: operatorId,
-        reason: expect.stringMatching(/WhatsApp/),
+        reason: expect.stringMatching(/WhatsApp \(ketik stop\)/),
       });
       const audit = await prisma.auditLog.findFirstOrThrow({
         where: { action: 'dnc.added_by_opt_out' },
@@ -1850,6 +1850,23 @@ describe('WhatsApp (WAHA)', () => {
       await send(`Ada info baru.\n\n${BROADCAST_ASK_CONTINUE}`);
       await decline('D2');
       expect(await dnc()).toBe(1);
+
+      // Muncul di daftar "berhenti dihubungi" milik pemilik nomor, tanpa batas waktu, dan tidak terlihat orang lain.
+      const list = await operator.agent.get('/api/whatsapp/opt-outs').expect(200);
+      expect(list.body).toEqual([
+        {
+          id: expect.any(String),
+          phone: '6281111111111',
+          name: 'Budi',
+          kind: 'decline',
+          since: expect.any(String),
+        },
+      ]);
+      expect(list.body[0]).not.toHaveProperty('until');
+      const other = await loginAs(app, 'ADMIN');
+      const root = await loginAs(app, 'SUPER_ADMIN');
+      expect((await other.agent.get('/api/whatsapp/opt-outs').expect(200)).body).toEqual([]);
+      expect((await root.agent.get('/api/whatsapp/opt-outs').expect(200)).body).toHaveLength(1);
     });
 
     it('yang belum membalas: jeda 7 hari, berhenti setelah 2 kali, terbuka lagi bila membalas', async () => {

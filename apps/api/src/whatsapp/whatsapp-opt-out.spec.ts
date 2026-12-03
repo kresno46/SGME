@@ -128,7 +128,7 @@ describe('webhook WhatsApp: permintaan berhenti', () => {
   it('"STOP" dari pelanggan masuk daftar larangan sebelum pesan disimpan', async () => {
     const { prisma, addFromOptOut, send } = setup();
     expect(await send('STOP')).toMatchObject({ ok: true, status: 'created' });
-    expect(addFromOptOut).toHaveBeenCalledWith('owner1', PHONE, 'WhatsApp');
+    expect(addFromOptOut).toHaveBeenCalledWith('owner1', PHONE, 'WhatsApp (ketik stop)');
     expect(addFromOptOut.mock.invocationCallOrder[0]).toBeLessThan(
       prisma.whatsappMessage.create.mock.invocationCallOrder[0],
     );
