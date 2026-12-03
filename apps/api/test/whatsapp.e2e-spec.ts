@@ -1867,6 +1867,26 @@ describe('WhatsApp (WAHA)', () => {
       const root = await loginAs(app, 'SUPER_ADMIN');
       expect((await other.agent.get('/api/whatsapp/opt-outs').expect(200)).body).toEqual([]);
       expect((await root.agent.get('/api/whatsapp/opt-outs').expect(200)).body).toHaveLength(1);
+
+      // Mencabut larangan butuh dnc:manage; hanya entri hasil penolakan WhatsApp yang bisa dihapus lewat sini.
+      const ids = [list.body[0].id];
+      await operator.agent
+        .post('/api/whatsapp/opt-outs/remove')
+        .set('x-csrf-token', operator.csrf)
+        .send({ ids })
+        .expect(403);
+      expect(await dnc()).toBe(1);
+      const manual = await prisma.doNotContactEntry.create({
+        data: { channel: 'PHONE', valueNormalized: '6289999999999', reason: 'Manual' },
+      });
+      const done = await root.agent
+        .post('/api/whatsapp/opt-outs/remove')
+        .set('x-csrf-token', root.csrf)
+        .send({ ids: [...ids, manual.id] })
+        .expect(200);
+      expect(done.body).toEqual({ removed: 1 });
+      expect(await dnc()).toBe(1);
+      expect((await root.agent.get('/api/whatsapp/opt-outs').expect(200)).body).toEqual([]);
     });
 
     it('yang belum membalas: jeda 7 hari, berhenti setelah 2 kali, terbuka lagi bila membalas', async () => {

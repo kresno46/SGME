@@ -147,6 +147,25 @@ export class DncService {
     }));
   }
 
+  /**
+   * Mencabut larangan beberapa nomor sekaligus dari tab "Berhenti dihubungi". Hanya entri yang berasal dari
+   * penolakan lewat WhatsApp yang boleh dihapus di sini. Status prospek terkait tidak dipulihkan otomatis,
+   * sama seperti `remove`.
+   */
+  async removeWhatsappOptOuts(actor: RequestUser, ids: string[], meta: RequestMeta) {
+    const { count } = await this.prisma.doNotContactEntry.deleteMany({
+      where: { id: { in: ids }, channel: 'PHONE', reason: { startsWith: OPT_OUT_REASON_PREFIX } },
+    });
+    await this.audit.log({
+      action: 'dnc.removed',
+      actor,
+      entityType: 'dnc_entry',
+      metadata: { channel: 'PHONE', source: 'whatsapp_opt_outs', removed: count },
+      meta,
+    });
+    return { removed: count };
+  }
+
   /** Menambah entri manual dan menandai seluruh prospek yang cocok. */
   async add(actor: RequestUser, input: DncEntryInput, meta: RequestMeta) {
     const n = DncService.normalize(input.channel, input.value);

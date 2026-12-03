@@ -306,6 +306,9 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
     "Mengetik stop"; entri lama tanpa keterangan tampil "Meminta berhenti"), sejak kapan, dan sudah berapa lama. Larangan
     **tidak punya batas waktu** ("Selamanya"), jadi tidak ada hitungan mundur. Pengguna biasa hanya melihat nomor yang
     menolak lewat nomornya sendiri; Super Admin melihat semua. Paling banyak 200 terbaru.
+    Pemilik izin `dnc:manage` (Super Admin) bisa mencentang nomor lalu **Hapus dari daftar** setelah ada persetujuan
+    baru dari pemilik nomor (`POST /whatsapp/opt-outs/remove`, hanya entri hasil penolakan WhatsApp, tercatat di audit).
+    Status prospek terkait tidak dipulihkan otomatis.
   - Dicatat sebelum pesan disimpan: bila gagal, webhook gagal dan WAHA mengulang, sehingga permintaan tidak hilang.
 - **Tanya "mau tetap dapat info?"** (kirim terjadwal, aktif secara bawaan, bisa dimatikan per pengiriman). Menambah
   "Mau tetap dapat info dari kami? Balas 1 untuk Ya, 2 untuk Tidak." di akhir pesan. Balasan utuh "2" atau "tidak"

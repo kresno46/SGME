@@ -53,6 +53,8 @@ async function main() {
     await context.addCookies([{ name: 'smge_rt', value: 'mock', url: baseURL }]);
 
     const calls = { import: 0, attach: 0, check: [], create: [], lastUpload: null };
+    let optOutRemoved = null;
+    let role = 'MARKETING_OPERATOR';
     let attachMode = 'ok';
     let importMode = 'ok';
     let contactsAvailable = false;
@@ -66,7 +68,7 @@ async function main() {
             id: 'wa-ui',
             name: 'Tester',
             email: 'test@example.invalid',
-            role: 'MARKETING_OPERATOR',
+            role,
             permissions: Object.values(PERMISSIONS),
           },
         });
@@ -178,6 +180,10 @@ async function main() {
           },
           body: '\uFEFFNomor,Nama,Status,Keterangan,Waktu kirim (WIB)\n',
         });
+      if (path === '/whatsapp/opt-outs/remove') {
+        optOutRemoved = route.request().postDataJSON();
+        return route.fulfill({ json: { removed: optOutRemoved.ids.length } });
+      }
       if (path === '/whatsapp/opt-outs')
         return route.fulfill({
           json: [
@@ -501,6 +507,20 @@ async function main() {
     const stopRow = page.getByRole('row', { name: /6281222222222/ });
     assert.match(await stopRow.innerText(), /Mengetik stop/);
     assert.match(await stopRow.innerText(), /5 jam/);
+
+    // Tanpa dnc:manage (bukan Super Admin) tidak ada checkbox; Super Admin bisa memilih dan menghapus.
+    assert.equal(await page.getByRole('checkbox').count(), 0, 'operator tidak melihat checkbox');
+    role = 'SUPER_ADMIN';
+    await page.reload();
+    await page.getByRole('row', { name: /Budi/ }).waitFor();
+    // Pilih satu nomor lalu hapus dari daftar: konfirmasi dulu, lalu hanya id itu yang dikirim.
+    await row.getByRole('checkbox').check();
+    await page.getByText('1 nomor dipilih').waitFor();
+    await page.getByRole('button', { name: 'Hapus dari daftar' }).click();
+    assert.equal(optOutRemoved, null, 'belum dihapus sebelum dikonfirmasi');
+    await page.getByRole('button', { name: 'Hapus', exact: true }).click();
+    await page.getByText('1 nomor dihapus dari daftar').waitFor();
+    assert.deepEqual(optOutRemoved, { ids: ['oo-1'] });
 
     // Satu-satunya error konsol yang diharapkan: dua respons 400 yang sengaja disimulasikan (import gagal, lampiran ditolak).
     const unexpected = errors.filter((e) => !/status of 400/.test(e));

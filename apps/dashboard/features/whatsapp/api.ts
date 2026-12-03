@@ -191,6 +191,15 @@ export function useOptOuts() {
   });
 }
 
+export function useRemoveOptOuts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) =>
+      api.post<{ removed: number }>('/whatsapp/opt-outs/remove', { ids }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...KEY, 'opt-outs'] }),
+  });
+}
+
 export function useAdminSessions(enabled: boolean) {
   return useQuery({
     queryKey: [...KEY, 'admin-sessions'],

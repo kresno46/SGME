@@ -57,6 +57,12 @@ export const whatsappSendAttachmentSchema = whatsappSendSchema.extend({
   text: z.string().trim().max(1024, 'Keterangan maksimal 1024 karakter').default(''),
 });
 
+/** Daftar nomor di tab "Berhenti dihubungi" yang dicabut larangannya sekaligus. */
+export const whatsappOptOutRemoveSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(200),
+});
+export type WhatsappOptOutRemoveInput = z.infer<typeof whatsappOptOutRemoveSchema>;
+
 export const WHATSAPP_MAX_LABEL_LENGTH = 40;
 
 /** Nama bebas untuk membedakan nomor milik satu user, mis. "CS 1". */

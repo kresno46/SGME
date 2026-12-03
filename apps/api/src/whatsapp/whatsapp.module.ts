@@ -27,6 +27,7 @@ import {
   whatsappCheckNumbersSchema,
   whatsappContactsQuerySchema,
   whatsappNumberSchema,
+  whatsappOptOutRemoveSchema,
   whatsappSendAttachmentSchema,
   whatsappSendSchema,
   whatsappStartChatSchema,
@@ -34,6 +35,7 @@ import {
   type WhatsappChatsQuery,
   type WhatsappCheckNumbersInput,
   type WhatsappNumberInput,
+  type WhatsappOptOutRemoveInput,
   type WhatsappSendInput,
   type WhatsappStartChatInput,
 } from '@smge/shared';
@@ -452,6 +454,17 @@ export class WhatsappController {
   @RequirePermissions(USE)
   optOuts(@CurrentUser() user: RequestUser) {
     return this.dnc.whatsappOptOuts(user);
+  }
+
+  @Post('opt-outs/remove')
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.DNC_MANAGE)
+  removeOptOuts(
+    @CurrentUser() user: RequestUser,
+    @Body(new ZodValidationPipe(whatsappOptOutRemoveSchema)) body: WhatsappOptOutRemoveInput,
+    @Req() req: Request,
+  ) {
+    return this.dnc.removeWhatsappOptOuts(user, body.ids, requestMeta(req));
   }
 
   // ── Super Admin ──
