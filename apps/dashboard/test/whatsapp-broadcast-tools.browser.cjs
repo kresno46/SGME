@@ -55,6 +55,7 @@ async function main() {
     const calls = { import: 0, attach: 0, check: [], create: [], lastUpload: null };
     let optOutRemoved = null;
     let role = 'MARKETING_OPERATOR';
+    let sessionStatus = 'WORKING';
     let attachMode = 'ok';
     let importMode = 'ok';
     let contactsAvailable = false;
@@ -91,7 +92,8 @@ async function main() {
             },
           },
         });
-      if (path === '/whatsapp/sessions') return route.fulfill({ json: [SESSION] });
+      if (path === '/whatsapp/sessions')
+        return route.fulfill({ json: [{ ...SESSION, status: sessionStatus }] });
       if (path === '/whatsapp/sessions/health')
         return route.fulfill({ json: { linked: 1, connectionLost: false, lostLabels: [] } });
       if (path === '/whatsapp/chats')
@@ -521,6 +523,13 @@ async function main() {
     await page.getByRole('button', { name: 'Hapus', exact: true }).click();
     await page.getByText('1 nomor dihapus dari daftar').waitFor();
     assert.deepEqual(optOutRemoved, { ids: ['oo-1'] });
+
+    // 10. Sesi mati tapi nomor masih tertaut di WAHA: "Putuskan nomor" muncul di Nomor saya (tanpa itu mulai/atur ulang ditolak).
+    sessionStatus = 'STOPPED';
+    await page.goto(`${baseURL}/whatsapp?tab=numbers`);
+    await page.getByRole('button', { name: 'Mulai sesi' }).waitFor();
+    await page.getByRole('button', { name: 'Putuskan nomor' }).waitFor();
+    await page.getByText('nomor masih tertaut di WAHA').waitFor();
 
     // Satu-satunya error konsol yang diharapkan: dua respons 400 yang sengaja disimulasikan (import gagal, lampiran ditolak).
     const unexpected = errors.filter((e) => !/status of 400/.test(e));

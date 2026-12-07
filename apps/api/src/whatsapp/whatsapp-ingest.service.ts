@@ -202,6 +202,13 @@ export class WhatsappIngestService {
           const p = statusPayload.safeParse(parsed.payload);
           if (!p.success) return this.ignored('payload_invalid');
           await this.sessions.recordStatus(row, p.data.status, false);
+          // Nomor yang sama di dua slot langsung diputus begitu tersambung, bukan menunggu pemantau berkala.
+          if (p.data.status === 'WORKING')
+            await this.sessions
+              .disconnectDuplicates()
+              .catch((e) =>
+                this.logger.warn(`Pemeriksaan nomor ganda gagal: ${(e as Error).name}`),
+              );
           return { ok: true, status: 'updated' };
         }
         default:

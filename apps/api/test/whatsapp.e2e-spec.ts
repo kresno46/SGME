@@ -441,6 +441,39 @@ describe('WhatsApp (WAHA)', () => {
       expect(waha.sessions.get(n.name)?.status).toBe('WORKING');
     });
 
+    it('nomor WhatsApp yang sama di dua slot: yang lebih baru diputus otomatis dan diberi penanda', async () => {
+      const admin = await loginAs(app, 'ADMIN');
+      const first = await addNumber('CS 1');
+      waha.link(first.name);
+      await hook('session.status', { status: 'WORKING' }, { key: first.name });
+      const dup = await addNumber('CS 2', admin);
+      waha.link(dup.name); // nomor ponsel yang sama dipindai lagi
+      await hook('session.status', { status: 'WORKING' }, { key: dup.name });
+
+      expect(waha.sessions.get(dup.name)).toMatchObject({ status: 'STOPPED', meId: null });
+      expect(waha.sessions.get(first.name)?.status).toBe('WORKING');
+      const row = await prisma.wahaSession.findUniqueOrThrow({ where: { id: dup.id } });
+      expect(row.duplicateBlockedAt).not.toBeNull();
+      // Diputus karena sistem, bukan "terputus tanpa disengaja".
+      expect(row.connectionLostAt).toBeNull();
+      const list = await admin.agent.get('/api/whatsapp/sessions').expect(200);
+      expect(list.body[0]).toMatchObject({ duplicateBlocked: true, connectionLost: false });
+      expect(
+        (await operator.agent.get('/api/whatsapp/sessions').expect(200)).body[0],
+      ).toMatchObject({ status: 'WORKING', duplicateBlocked: false });
+
+      // Dengan nomor ponsel lain, tersambung biasa dan penandanya hilang.
+      waha.sessions.set(dup.name, {
+        ...waha.sessions.get(dup.name)!,
+        status: 'WORKING',
+        meId: '628999000111@c.us',
+      });
+      await hook('session.status', { status: 'WORKING' }, { key: dup.name });
+      expect(waha.sessions.get(dup.name)?.status).toBe('WORKING');
+      const ok = await prisma.wahaSession.findUniqueOrThrow({ where: { id: dup.id } });
+      expect(ok.duplicateBlockedAt).toBeNull();
+    });
+
     it('mengganti nama nomor', async () => {
       const n = await addNumber('CS 1');
       const res = await operator.agent

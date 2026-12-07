@@ -864,6 +864,8 @@ model WahaSession {
   lastStatusAt DateTime? @map("last_status_at")
   /// Terisi hanya bila sesi turun dari WORKING bukan karena tindakan user sendiri
   connectionLostAt DateTime? @map("connection_lost_at")
+  /// Terisi saat nomor ini diputus otomatis karena nomor WhatsApp yang sama sudah tertaut di slot lain; hilang begitu tersambung lagi
+  duplicateBlockedAt DateTime? @map("duplicate_blocked_at")
   /// Impor riwayat chat dari WAHA: kapan terakhir selesai, berapa kali sejak ditautkan, dan hasilnya
   historySyncedAt DateTime? @map("history_synced_at")
   /// Penanda "sedang berjalan" (lease); basi setelah 15 menit supaya proses mati tidak mengunci selamanya

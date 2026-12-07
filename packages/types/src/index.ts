@@ -849,6 +849,8 @@ export interface WhatsappSessionDto {
   eventsOutdated: boolean;
   /** Nomor terputus tanpa disengaja */
   connectionLost: boolean;
+  /** Diputus otomatis karena nomor WhatsApp yang sama sudah tertaut di akun/slot lain */
+  duplicateBlocked: boolean;
   /** Pemakaian hari ini (hari WIB); batasnya ada di WhatsappConfigDto */
   usage: { newChats: number; scheduled: number };
 }

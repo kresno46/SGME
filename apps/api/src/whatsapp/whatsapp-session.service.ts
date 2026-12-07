@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -47,6 +48,8 @@ const WITH_COUNT = { _count: { select: { chats: true } } } as const;
  */
 @Injectable()
 export class WhatsappSessionService {
+  private readonly logger = new Logger('WhatsappSession');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -118,6 +121,7 @@ export class WhatsappSessionService {
         lastStatus: status,
         lastStatusAt: now,
         connectionLostAt: lost,
+        ...(status === 'WORKING' ? { duplicateBlockedAt: null } : {}),
         // Menunggu pemindaian = pasangan baru: riwayat dari ponsel yang baru perlu disinkronkan dari awal.
         ...(status === 'SCAN_QR_CODE' && row.lastStatus !== 'SCAN_QR_CODE'
           ? { historySyncedAt: null, historySyncRuns: 0, historyChats: 0, historySyncError: null }
@@ -148,7 +152,48 @@ export class WhatsappSessionService {
       problem,
       eventsOutdated: eventsOutdated(info),
       connectionLost: lost,
+      duplicateBlocked: row.duplicateBlockedAt != null,
     };
+  }
+
+  /**
+   * Satu nomor WhatsApp hanya boleh tertaut di satu slot: dua sesi untuk nomor yang sama menggandakan setiap chat dan
+   * menggandakan pemakaian batas kirim nomor itu. Slot yang lebih dulu dibuat dipertahankan; yang lain diputus dan
+   * diberi penanda supaya pemiliknya tahu alasannya. Mengembalikan jumlah sesi yang diputus.
+   * shortcut: yang dipertahankan ditentukan dari urutan pembuatan slot, bukan siapa yang memindai lebih dulu.
+   */
+  async disconnectDuplicates(bulk?: Map<string, WahaSessionInfo>): Promise<number> {
+    if (!this.gateway) return 0;
+    const live = bulk ?? (await this.gateway.listSessions());
+    const rows = await this.prisma.wahaSession.findMany({ orderBy: { createdAt: 'asc' } });
+    const kept = new Set<string>();
+    let blocked = 0;
+    for (const r of rows) {
+      const info = live.get(r.sessionName);
+      if (info?.status !== 'WORKING' || !info.meId) continue;
+      if (!kept.has(info.meId)) {
+        kept.add(info.meId);
+        continue;
+      }
+      try {
+        await this.gateway.logoutSession(r.sessionName);
+      } catch (e) {
+        this.logger.warn(`Gagal memutus sesi ganda (${e instanceof WahaError ? e.code : 'error'})`);
+        continue;
+      }
+      await this.recordStatus(r, 'STOPPED', true);
+      await this.prisma.wahaSession.update({
+        where: { id: r.id },
+        data: { duplicateBlockedAt: new Date() },
+      });
+      await this.audit.log({
+        action: 'whatsapp.session.duplicate_blocked',
+        entityType: 'waha_session',
+        entityId: r.id,
+      });
+      blocked++;
+    }
+    return blocked;
   }
 
   /** Status satu nomor langsung dari WAHA, dipakai setelah tindakan. */
@@ -208,6 +253,9 @@ export class WhatsappSessionService {
       if (!(e instanceof WahaError)) throw e;
       return this.withUsage(rows.map((r) => this.dto(r, null, e.code, false)));
     }
+    await this.disconnectDuplicates(bulk).catch((e) =>
+      this.logger.warn(`Pemeriksaan nomor ganda gagal: ${(e as Error).name}`),
+    );
     return this.withUsage(
       await Promise.all(
         rows.map(async (r) => {

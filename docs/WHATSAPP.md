@@ -58,7 +58,7 @@ contoh. Daftar lengkap variabel (batas kirim, jeda, batas sesi) ada di `.env.exa
    diberi nama nomornya. **Balasan selalu keluar dari nomor tempat chat itu berada**; tidak ada pemilih "kirim dari".
    Pelanggan yang sama yang menulis ke dua nomor menjadi dua chat terpisah.
 3. Di tiap kartu nomor: **Hentikan sesi**, **Putuskan nomor**, **Atur ulang sesi** (hanya untuk sesi macet; ditolak bila
-   nomor masih tersambung), ganti nama, dan **Hapus nomor**. Hapus hanya bila nomor belum tersambung **dan tidak punya
+   nomor masih tersambung; tombol **Putuskan nomor** juga muncul untuk sesi mati yang nomornya masih tertaut di WAHA), ganti nama, dan **Hapus nomor**. Hapus hanya bila nomor belum tersambung **dan tidak punya
    chat**, jadi riwayat chat tidak pernah terhapus diam-diam. Nomor yang punya chat memakai **Hapus nomor dan chat**
    (konfirmasi eksplisit, `DELETE /whatsapp/sessions/:id?withChats=true`): chat, pesan, lampiran, dan kirim terjadwal
    nomor itu ikut terhapus, sedangkan daftar larangan kontak tetap. Tetap ditolak bila nomor masih tersambung.
@@ -368,8 +368,11 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
 - "Stop" eksplisit otomatis masuk DNC (lihat _Aturan yang ditegakkan_), tetapi hanya dari webhook langsung, bukan dari riwayat yang diimpor, dan tidak ada notifikasi ke pemilik nomor atau antarmuka khusus untuk meninjau entri otomatis.
 - Diuji dengan WAHA Core 2026.9.2 sungguhan: membuat beberapa sesi sekaligus, webhook bertanda tangan, status, dan QR
   per nomor. Pengiriman dan penerimaan pesan nyata butuh nomor yang dipindai dan belum diuji.
-- Satu nomor WhatsApp hanya boleh tertaut ke satu sesi; menautkan nomor yang sama di dua slot membuat WhatsApp
-  mengeluarkan salah satunya.
+- Satu nomor WhatsApp hanya boleh tertaut ke satu slot (di semua akun). Begitu dua sesi WORKING memakai nomor yang
+  sama (dicek saat webhook `session.status` WORKING, saat daftar nomor dimuat, dan oleh pemantau tiap menit), slot yang
+  **lebih dulu dibuat** dipertahankan dan yang lain diputus otomatis (`duplicate_blocked_at` terisi, tercatat di audit,
+  tidak dihitung sebagai "terputus tanpa disengaja"). Kartu nomor menampilkan alasannya sampai tersambung lagi dengan
+  nomor lain. Tanpa ini setiap chat tercatat ganda dan batas kirim nomor itu terhitung dua kali.
 - Pembatas kirim dan jeda berada di memori proses (per replika).
 
 ## Pengembangan

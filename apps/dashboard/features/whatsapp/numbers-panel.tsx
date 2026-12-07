@@ -204,6 +204,8 @@ function NumberCard({
   const canStart = s.status === 'NOT_CREATED' || s.status === 'STOPPED' || s.status === 'FAILED';
   const canRemove = !linked && s.chatCount === 0;
   const canWipe = !linked && s.chatCount > 0;
+  // Sesi mati (berhenti/gagal) tapi WAHA masih menyimpan nomor yang tertaut: mulai dan atur ulang ditolak sampai nomor diputus.
+  const stuckLinked = !linked && !!s.connectedNumber && s.status !== 'NOT_CREATED';
 
   return (
     <Card className="grid gap-4 p-5 sm:grid-cols-[1fr_auto]">
@@ -289,6 +291,19 @@ function NumberCard({
               lalu atur ulang sesi agar aktif.
             </p>
           )}
+          {s.duplicateBlocked && !linked && (
+            <p className="rounded-md border border-warning/50 bg-warning/10 p-3 text-sm">
+              Nomor ini diputus otomatis karena nomor WhatsApp yang sama sudah tertaut di slot atau
+              akun lain. Satu nomor hanya boleh tertaut di satu tempat. Pindai dengan nomor yang
+              berbeda, atau putuskan nomor itu dari slot lainnya lebih dulu.
+            </p>
+          )}
+          {stuckLinked && (
+            <p className="rounded-md border border-warning/50 bg-warning/10 p-3 text-sm">
+              Sesi tidak aktif, tapi nomor masih tertaut di WAHA. Putuskan nomor dulu, lalu mulai
+              atau atur ulang sesi.
+            </p>
+          )}
           {s.status === 'UNREACHABLE' && (
             <p className="text-sm text-muted-foreground">
               Server WAHA tidak menjawab. Chat yang sudah tersimpan tetap bisa dibaca.
@@ -313,9 +328,14 @@ function NumberCard({
                 Hentikan sesi
               </Button>
             )}
-            {linked && (
-              <Button variant="outline" onClick={() => setConfirm('logout')} disabled={busy}>
-                <LogOut /> Putuskan nomor
+            {(linked || stuckLinked) && (
+              <Button
+                variant={stuckLinked ? 'default' : 'outline'}
+                onClick={() => setConfirm('logout')}
+                disabled={busy}
+              >
+                {logout.isPending ? <Loader2 className="animate-spin" /> : <LogOut />} Putuskan
+                nomor
               </Button>
             )}
             {!linked && s.status !== 'NOT_CREATED' && s.status !== 'NOT_CONFIGURED' && (

@@ -33,6 +33,7 @@ export class WhatsappMonitorService {
           );
           checked++;
         }
+        await this.sessions.disconnectDuplicates(bulk);
       } catch (e) {
         // WAHA mati bukan berarti nomor terputus: status tidak diketahui, jadi tidak dicatat.
         if (!(e instanceof WahaError)) throw e;
