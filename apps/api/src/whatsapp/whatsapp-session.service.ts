@@ -262,12 +262,19 @@ export class WhatsappSessionService {
     }
   }
 
-  private log(action: string, user: RequestUser, row: { id: string }, meta: RequestMeta) {
+  private log(
+    action: string,
+    user: RequestUser,
+    row: { id: string },
+    meta: RequestMeta,
+    metadata?: Record<string, unknown>,
+  ) {
     return this.audit.log({
       action: `whatsapp.session.${action}`,
       actor: user,
       entityType: 'waha_session',
       entityId: row.id,
+      metadata,
       meta,
     });
   }
@@ -374,13 +381,14 @@ export class WhatsappSessionService {
   }
 
   /**
-   * Menghapus nomor dari SMGE dan WAHA. Hanya bila belum tersambung dan tidak punya chat: riwayat chat tidak
-   * pernah ikut terhapus diam-diam.
+   * Menghapus nomor dari SMGE dan WAHA. Hanya bila belum tersambung. Nomor yang punya chat hanya terhapus bila
+   * pemanggil meminta `withChats` secara eksplisit: riwayat chat tidak pernah ikut terhapus diam-diam. Dengan
+   * `withChats`, chat, pesan, media, dan kirim terjadwal nomor itu ikut terhapus (cascade); daftar larangan kontak tidak.
    */
-  async remove(user: RequestUser, id: string, meta: RequestMeta) {
+  async remove(user: RequestUser, id: string, meta: RequestMeta, withChats = false) {
     const gw = this.gw();
     const row = await this.own(user, id);
-    if (row._count.chats > 0)
+    if (row._count.chats > 0 && !withChats)
       throw new ConflictException('Nomor ini punya chat tersimpan, jadi tidak dapat dihapus.');
     try {
       const s = await gw.getSession(row.sessionName);
@@ -392,7 +400,7 @@ export class WhatsappSessionService {
       this.fail(e);
     }
     await this.prisma.wahaSession.delete({ where: { id: row.id } });
-    await this.log('delete', user, row, meta);
+    await this.log('delete', user, row, meta, { withChats, chats: row._count.chats });
     return { ok: true };
   }
 

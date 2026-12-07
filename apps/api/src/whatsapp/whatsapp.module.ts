@@ -122,9 +122,10 @@ export class WhatsappController {
   removeSession(
     @CurrentUser() user: RequestUser,
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('withChats') withChats: string | undefined,
     @Req() req: Request,
   ) {
-    return this.sessions.remove(user, id, requestMeta(req));
+    return this.sessions.remove(user, id, requestMeta(req), withChats === 'true');
   }
 
   @Post('sessions/:id/start')

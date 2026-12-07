@@ -16,9 +16,12 @@ import { WAHA_GATEWAY, WahaError, type WahaGateway } from './waha-gateway';
 import { WhatsappIngestService, parseWahaMessage, previewOf } from './whatsapp-ingest.service';
 
 const LEASE_MS = 15 * 60_000;
-/** Beberapa putaran pertama berdekatan: riwayat dari ponsel tiba bertahap setelah pemindaian. */
-const EARLY_RUNS = 4;
-const EARLY_GAP_MS = 10 * 60_000;
+/**
+ * Beberapa putaran pertama berdekatan: riwayat dari ponsel tiba bertahap setelah pemindaian, jadi putaran pertama
+ * sering menemukan store yang masih kosong. Dengan jarak 30 detik, chat muncul beberapa menit setelah terhubung.
+ */
+const EARLY_RUNS = 10;
+const EARLY_GAP_MS = 30_000;
 const CATCH_UP_MS = 6 * 3600_000;
 const DIRECT = /@(c\.us|lid)$/;
 

@@ -59,7 +59,9 @@ contoh. Daftar lengkap variabel (batas kirim, jeda, batas sesi) ada di `.env.exa
    Pelanggan yang sama yang menulis ke dua nomor menjadi dua chat terpisah.
 3. Di tiap kartu nomor: **Hentikan sesi**, **Putuskan nomor**, **Atur ulang sesi** (hanya untuk sesi macet; ditolak bila
    nomor masih tersambung), ganti nama, dan **Hapus nomor**. Hapus hanya bila nomor belum tersambung **dan tidak punya
-   chat**, jadi riwayat chat tidak pernah terhapus diam-diam.
+   chat**, jadi riwayat chat tidak pernah terhapus diam-diam. Nomor yang punya chat memakai **Hapus nomor dan chat**
+   (konfirmasi eksplisit, `DELETE /whatsapp/sessions/:id?withChats=true`): chat, pesan, lampiran, dan kirim terjadwal
+   nomor itu ikut terhapus, sedangkan daftar larangan kontak tetap. Tetap ditolak bila nomor masih tersambung.
 4. **Chat baru** (ikon di samping kolom pencarian): ketik nama kontak atau nomor lengkap (0812…, +62812…, dan 62812…
    sama saja), lalu pilih. Lihat bagian _Memulai chat duluan_ di bawah.
 5. Super Admin melihat tab **Semua nomor** (nama nomor, pemilik, status, bisa menghentikan/memutus per nomor) dan chat
@@ -134,7 +136,8 @@ mengimpor riwayat chat 1:1 dari ponsel supaya konteks percakapan sebelumnya ikut
 
 - **Cara kerja:** nomor baru dibuat dengan NOWEB store aktif, sehingga WAHA menyimpan riwayat yang dikirim WhatsApp
   setelah pemindaian. Penjadwal di API membaca daftar chat dan pesan dari WAHA lalu menyimpannya di SMGE. Putaran
-  awal berdekatan (4 kali, jarak 10 menit) karena riwayat tiba bertahap, lalu penyusul tiap 6 jam. Tombol
+  awal berdekatan (10 kali, jarak 30 detik, dicek tiap `WAHA_HISTORY_TICK_SECONDS` = 30 detik) karena riwayat tiba
+  bertahap, lalu penyusul tiap 6 jam. Jadi chat muncul sendiri beberapa menit setelah nomor terhubung; tombol
   **Sinkronkan sekarang** di kartu nomor menjalankannya segera.
 - **Batas:** hanya chat 1:1 dengan pesan dalam `WAHA_HISTORY_DAYS` (default 30) terakhir, paling banyak
   `WAHA_HISTORY_MAX_CHATS` (200) chat dan `WAHA_HISTORY_MESSAGES_PER_CHAT` (50) pesan per chat. Grup, status, dan

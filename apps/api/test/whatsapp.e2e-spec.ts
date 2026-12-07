@@ -476,6 +476,27 @@ describe('WhatsApp (WAHA)', () => {
       await post(operator, '/sessions', { label: 'Pengganti' }).expect(200);
     });
 
+    it('menghapus nomor beserta chatnya hanya bila diminta, dan tidak saat tersambung', async () => {
+      const del = (id: string, query = '?withChats=true') =>
+        operator.agent
+          .delete(`/api/whatsapp/sessions/${id}${query}`)
+          .set('x-csrf-token', operator.csrf);
+      const n = await linkOperator('Dengan chat');
+      await hook('message', inbound('W1', 'ada chat'), { key: n.name });
+      expect(await prisma.whatsappMessage.count()).toBe(1);
+
+      expect((await del(n.id).expect(409)).body.message).toMatch(/tersambung/);
+      await post(operator, `/sessions/${n.id}/logout`).expect(200);
+      await del(n.id, '').expect(409); // tanpa withChats tetap ditolak
+      expect(await prisma.whatsappChat.count()).toBe(1);
+
+      await del(n.id).expect(200);
+      expect(waha.deleted).toEqual([n.name]);
+      expect(await prisma.wahaSession.findUnique({ where: { id: n.id } })).toBeNull();
+      expect(await prisma.whatsappChat.count()).toBe(0);
+      expect(await prisma.whatsappMessage.count()).toBe(0);
+    });
+
     it('spanduk terputus menyebut nomor yang terputus saja', async () => {
       const a = await linkOperator('CS 1');
       await linkOperator('CS 2');
@@ -1464,17 +1485,17 @@ describe('WhatsApp (WAHA)', () => {
       expect(await history().runDue()).toEqual({ synced: 0 });
       expect(waha.listChatsCalls).toBe(1);
 
-      const ago = (min: number) => new Date(Date.now() - min * 60_000);
-      await prisma.wahaSession.update({ where: { id: n.id }, data: { historySyncedAt: ago(11) } });
+      const ago = (sec: number) => new Date(Date.now() - sec * 1000);
+      await prisma.wahaSession.update({ where: { id: n.id }, data: { historySyncedAt: ago(35) } });
       expect(await history().runDue()).toEqual({ synced: 1 }); // putaran awal ke-2
       await prisma.wahaSession.update({
         where: { id: n.id },
-        data: { historySyncedAt: ago(11), historySyncRuns: 4 },
+        data: { historySyncedAt: ago(35), historySyncRuns: 10 },
       });
       expect(await history().runDue()).toEqual({ synced: 0 }); // putaran awal habis
       await prisma.wahaSession.update({
         where: { id: n.id },
-        data: { historySyncedAt: ago(7 * 60) },
+        data: { historySyncedAt: ago(7 * 3600) },
       });
       expect(await history().runDue()).toEqual({ synced: 1 }); // penyusul berkala
     });

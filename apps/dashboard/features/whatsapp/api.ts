@@ -78,10 +78,12 @@ export function useRenameSession() {
 }
 
 export function useRemoveSession() {
-  const invalidate = useInvalidateSessions();
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.delete<{ ok: true }>(`/whatsapp/sessions/${id}`),
-    onSuccess: invalidate,
+    mutationFn: ({ id, withChats = false }: { id: string; withChats?: boolean }) =>
+      api.delete<{ ok: true }>(`/whatsapp/sessions/${id}${withChats ? '?withChats=true' : ''}`),
+    // Chat, pesan, dan kirim terjadwal nomor itu ikut hilang, jadi semua data WhatsApp dimuat ulang.
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
   });
 }
 

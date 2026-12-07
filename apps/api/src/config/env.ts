@@ -123,7 +123,7 @@ const envSchema = z.object({
   WAHA_HISTORY_MAX_CHATS: z.coerce.number().int().min(1).max(2000).default(200),
   WAHA_HISTORY_MESSAGES_PER_CHAT: z.coerce.number().int().min(1).max(500).default(50),
   /** Seberapa sering penjadwal memeriksa nomor yang perlu disinkronkan */
-  WAHA_HISTORY_TICK_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
+  WAHA_HISTORY_TICK_SECONDS: z.coerce.number().int().min(30).max(3600).default(30),
   /**
    * Kirim terjadwal satu pesan ke daftar kecil penerima terpilih. Mati secara default. WAHA bukan jalur resmi:
    * pengiriman beruntun ke banyak orang menaikkan risiko nomor diblokir, jadi dibatasi jumlah penerima, jeda acak,

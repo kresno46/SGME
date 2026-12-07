@@ -188,7 +188,7 @@ function NumberCard({
   s: WhatsappSessionDto;
   config: WhatsappConfigDto | undefined;
 }) {
-  const [confirm, setConfirm] = useState<'logout' | 'reset' | 'remove' | null>(null);
+  const [confirm, setConfirm] = useState<'logout' | 'reset' | 'remove' | 'wipe' | null>(null);
   const [renaming, setRenaming] = useState(false);
   const start = useSessionAction('start');
   const stop = useSessionAction('stop');
@@ -203,6 +203,7 @@ function NumberCard({
   const waitingQr = s.status === 'SCAN_QR_CODE' || s.status === 'STARTING';
   const canStart = s.status === 'NOT_CREATED' || s.status === 'STOPPED' || s.status === 'FAILED';
   const canRemove = !linked && s.chatCount === 0;
+  const canWipe = !linked && s.chatCount > 0;
 
   return (
     <Card className="grid gap-4 p-5 sm:grid-cols-[1fr_auto]">
@@ -332,6 +333,16 @@ function NumberCard({
                 <Trash2 /> Hapus nomor
               </Button>
             )}
+            {canWipe && (
+              <Button
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setConfirm('wipe')}
+                disabled={busy}
+              >
+                <Trash2 /> Hapus nomor dan chat
+              </Button>
+            )}
           </div>
         </CardContent>
       </div>
@@ -382,7 +393,16 @@ function NumberCard({
         description="Slot nomor ini dihapus dari SMGE dan WAHA. Hanya nomor tanpa chat yang bisa dihapus."
         confirmLabel="Hapus"
         destructive
-        onConfirm={() => remove.mutateAsync(s.id)}
+        onConfirm={() => remove.mutateAsync({ id: s.id })}
+      />
+      <ConfirmDialog
+        open={confirm === 'wipe'}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={`Hapus nomor "${s.label}" beserta ${s.chatCount} chatnya?`}
+        description="Nomor dihapus dari SMGE dan WAHA, termasuk semua chat, pesan, lampiran, dan kirim terjadwal dari nomor ini. Tidak bisa dibatalkan. Nomor yang pernah menolak dihubungi tetap tercatat di daftar larangan."
+        confirmLabel="Hapus semuanya"
+        destructive
+        onConfirm={() => remove.mutateAsync({ id: s.id, withChats: true })}
       />
     </Card>
   );
