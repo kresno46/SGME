@@ -21,6 +21,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
   BROADCAST_ATTACHMENT_MAX_BYTES,
+  BROADCAST_ATTACHMENT_TYPES,
+  isPreviewableMedia,
   PERMISSIONS,
   whatsappBroadcastSchema,
   whatsappChatsQuerySchema,
@@ -394,19 +396,36 @@ export class WhatsappController {
   }
 
   /**
-   * Gambar, stiker, atau video pesan, dipakai langsung oleh <img>/<video> di dashboard (cookie sesi ikut terkirim).
-   * Permintaan Range dilayani karena Safari tidak memutar video tanpanya.
+   * Berkas pesan: dipakai langsung oleh <img>/<video>/<audio>/tab baru di dashboard (cookie sesi ikut terkirim).
+   * Gambar, video, suara, dan PDF tampil inline; selain itu, atau dengan `?download=1`, diunduh. Permintaan Range
+   * dilayani karena Safari tidak memutar video tanpanya.
    */
   @Get('messages/:id/media')
   @RequirePermissions(USE)
-  async media(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @Res() res: Response) {
-    const { mimetype, data } = await this.chats.media(id);
+  async media(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('download') download: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const { mimetype, filename, data } = await this.chats.media(id);
+    const inline = download !== '1' && isPreviewableMedia(mimetype);
+    const ext = (BROADCAST_ATTACHMENT_TYPES as Record<string, { ext: string }>)[mimetype]?.ext;
+    const name = filename ?? (ext ? `berkas.${ext}` : 'berkas');
     res.setHeader('Content-Type', mimetype);
     res.setHeader('Accept-Ranges', 'bytes');
-    // Tipe dari isi berkas (JPEG/PNG/GIF/WebP/MP4) dan tidak boleh ditebak ulang browser; sandbox menutup skrip.
+    // Tipe dari isi berkas dan tidak boleh ditebak ulang browser; sandbox menutup skrip (penampil PDF Chrome tetap
+    // jalan saat PDF dibuka di tab sendiri).
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.setHeader('Content-Disposition', 'inline');
+    const encoded = encodeURIComponent(name).replace(
+      /['()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encoded}`,
+    );
     res.setHeader('Cache-Control', 'private, max-age=86400');
     // shortcut: seluruh berkas dibaca dari DB untuk tiap potongan; pindah ke object storage bila video sering diputar.
     const range = req.range(data.length);

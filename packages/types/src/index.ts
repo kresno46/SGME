@@ -926,8 +926,8 @@ export interface WhatsappMessageDto {
   body: string;
   failureReason: string | null;
   sentAt: string;
-  /** Gambar atau stiker yang tersimpan; isinya diambil dari GET /whatsapp/messages/:id/media */
-  media: { mimetype: string } | null;
+  /** Berkas yang tersimpan (gambar, video, suara, dokumen); isinya dari GET /whatsapp/messages/:id/media[?download=1] */
+  media: { mimetype: string; filename: string | null; size: number } | null;
 }
 
 export interface WhatsappThreadDto {

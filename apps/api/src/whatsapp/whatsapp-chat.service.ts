@@ -58,7 +58,9 @@ const CHAT_INCLUDE = {
 type ChatRow = Prisma.WhatsappChatGetPayload<{ include: typeof CHAT_INCLUDE }>;
 
 const toMessage = (
-  m: Prisma.WhatsappMessageGetPayload<object> & { media?: { mimetype: string } | null },
+  m: Prisma.WhatsappMessageGetPayload<object> & {
+    media?: { mimetype: string; filename: string | null; size: number } | null;
+  },
 ): WhatsappMessageDto => ({
   id: m.id,
   direction: m.direction,
@@ -66,7 +68,9 @@ const toMessage = (
   body: m.body,
   failureReason: m.failureReason,
   sentAt: m.sentAt.toISOString(),
-  media: m.media ? { mimetype: m.media.mimetype } : null,
+  media: m.media
+    ? { mimetype: m.media.mimetype, filename: m.media.filename, size: m.media.size }
+    : null,
 });
 
 @Injectable()
@@ -191,7 +195,7 @@ export class WhatsappChatService {
       orderBy: { sentAt: 'desc' },
       take: THREAD_LIMIT,
       // Hanya tipenya: isi gambar diambil terpisah lewat media().
-      include: { media: { select: { mimetype: true } } },
+      include: { media: { select: { mimetype: true, filename: true, size: true } } },
     });
     const reason = await this.blockedReason(chat, user);
     return {
@@ -202,11 +206,11 @@ export class WhatsappChatService {
     };
   }
 
-  /** Isi gambar atau stiker sebuah pesan; hanya untuk yang boleh melihat chatnya (cakupan yang sama dengan chat). */
+  /** Isi berkas (gambar, video, suara, dokumen) sebuah pesan; hanya untuk yang boleh melihat chatnya (cakupan yang sama dengan chat). */
   async media(messageId: string) {
     const row = await this.prisma.whatsappMessageMedia.findFirst({
       where: { messageId, message: { chat: { ...ownerScope(), session: { deletedAt: null } } } },
-      select: { mimetype: true, data: true },
+      select: { mimetype: true, filename: true, data: true },
     });
     if (!row) throw new NotFoundException('Media tidak ditemukan');
     return row;
@@ -621,7 +625,7 @@ export class WhatsappChatService {
 
     const sent = await this.adopt(row.id, id, waId);
     if (media && (media.kind === 'image' || (media.kind === 'video' && keepVideo)))
-      await this.keepMedia(sent.id, media.data);
+      await this.keepMedia(sent.id, media.data, media.filename);
     await this.prisma.whatsappChat.update({
       where: { id },
       data: {
@@ -656,12 +660,12 @@ export class WhatsappChatService {
    * selesai). Disimpan di baris yang dipertahankan, sesudah adopt(): gema WAHA bisa membuat baris sendiri yang lalu
    * dihapus. Gagal menyimpan tidak boleh mengubah pesan yang sudah terkirim menjadi error.
    */
-  private async keepMedia(messageId: string, data: Buffer) {
-    const mimetype = detectChatMedia(data);
+  private async keepMedia(messageId: string, data: Buffer, filename: string) {
+    const mimetype = detectChatMedia(data, filename);
     if (!mimetype) return;
     try {
       await this.prisma.whatsappMessageMedia.createMany({
-        data: [{ messageId, mimetype, size: data.length, data }],
+        data: [{ messageId, mimetype, filename, size: data.length, data }],
         skipDuplicates: true,
       });
     } catch (err) {

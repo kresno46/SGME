@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@smge/database';
 import {
-  BROADCAST_ATTACHMENT_TYPES,
+  WHATSAPP_MEDIA_MAX_BYTES,
   detectChatMedia,
   BROADCAST_ASK_CONTINUE,
   isDeclineReply,
@@ -56,7 +56,11 @@ const messagePayload = z.object({
   hasMedia: z.boolean().default(false),
   // Payload nyata bisa membawa tipe tak terduga di sini: lampiran dilewati, pesannya tetap masuk.
   media: z
-    .object({ mimetype: z.string().max(255).nullish(), url: z.string().max(2000).nullish() })
+    .object({
+      mimetype: z.string().max(255).nullish(),
+      url: z.string().max(2000).nullish(),
+      filename: z.string().max(1000).nullish(),
+    })
     .nullish()
     .catch(null),
   ack: z.number().nullish().catch(null),
@@ -104,8 +108,22 @@ export interface ParsedWahaMessage {
   sentAt: Date;
   status: Status;
   pushName: string | null;
-  /** Alamat berkas gambar di WAHA bila pesan membawa gambar atau stiker; null untuk selain itu */
+  /** Alamat berkas di WAHA bila pesan membawa lampiran (gambar, video, suara, dokumen); null untuk selain itu */
   mediaUrl: string | null;
+  mediaFilename: string | null;
+  hasMedia: boolean;
+}
+
+/** Nama berkas dari pengirim yang aman disimpan dan dipakai sebagai nama unduhan: tanpa folder dan karakter kontrol. */
+export function safeFilename(raw: string | null | undefined): string | null {
+  const name = (raw ?? '')
+    .split(/[\\/]/)
+    .pop()!
+    // eslint-disable-next-line no-control-regex -- justru untuk membuang karakter kontrol
+    .replace(/[\u0000-\u001f\u007f"]/g, '')
+    .trim()
+    .slice(0, 200);
+  return name && name !== '.' && name !== '..' ? name : null;
 }
 
 export type ParseResult =
@@ -144,10 +162,9 @@ export function parseWahaMessage(raw: unknown, chatJid?: string): ParseResult {
       sentAt,
       status: m.fromMe ? (statusFromAck(m.ack) ?? 'SENT') : 'RECEIVED',
       pushName: (m._data?.pushName || m._data?.notifyName || '').trim() || null,
-      mediaUrl:
-        m.hasMedia && /^(image\/|video\/mp4)/.test(m.media?.mimetype ?? '')
-          ? (m.media?.url ?? null)
-          : null,
+      mediaUrl: m.hasMedia ? (m.media?.url ?? null) : null,
+      mediaFilename: safeFilename(m.media?.filename),
+      hasMedia: m.hasMedia,
     },
   };
 }
@@ -250,7 +267,7 @@ export class WhatsappIngestService {
         throw new UnprocessableEntityException('Payload WAHA tidak sesuai kontrak.');
       return this.ignored(r.reason);
     }
-    const { jid, altJid, externalId, fromMe, body, sentAt, status, pushName, mediaUrl } = r.msg;
+    const { jid, altJid, externalId, fromMe, body, sentAt, status, pushName } = r.msg;
     const chat = await this.ensureChat(session, jid, altJid);
     // Sebelum pesan disimpan: bila gagal, webhook 500 dan WAHA mengulang; setelah disimpan, ulangan dianggap
     // duplikat dan permintaan berhenti ini hilang. addFromOptOut idempoten, jadi event ganda tidak masalah.
@@ -293,27 +310,37 @@ export class WhatsappIngestService {
         ...(!fromMe && pushName ? { contactName: pushName } : {}),
       },
     });
-    await this.saveMedia(session.sessionName, saved.id, mediaUrl);
+    await this.saveMedia(session.sessionName, saved.id, r.msg);
     return { ok: true, status: 'created' };
   }
 
-  /** Gambar atau stiker disimpan supaya tampil di chat. Gagal tidak menggagalkan webhook: pesannya sudah tersimpan. */
-  private async saveMedia(sessionName: string, messageId: string, url: string | null) {
-    if (!url || !this.gateway) return;
+  /**
+   * Lampiran (gambar, stiker, video, suara, dokumen) disimpan supaya bisa dilihat atau diunduh di chat. Gagal tidak
+   * menggagalkan webhook: pesannya sudah tersimpan. Penyebab tidak tersimpan dicatat tanpa isi berkas.
+   */
+  private async saveMedia(
+    sessionName: string,
+    messageId: string,
+    msg: Pick<ParsedWahaMessage, 'hasMedia' | 'mediaUrl' | 'mediaFilename'>,
+  ) {
+    if (!msg.hasMedia || !this.gateway) return;
+    const skip = (why: string) => this.logger.warn(`Lampiran pesan tidak disimpan: ${why}`);
+    if (!msg.mediaUrl) return skip('webhook tanpa media.url (cek WHATSAPP_DOWNLOAD_MEDIA di WAHA)');
     try {
       const data = await this.gateway.downloadMedia(
         sessionName,
-        url,
-        BROADCAST_ATTACHMENT_TYPES['video/mp4'].maxBytes,
+        msg.mediaUrl,
+        WHATSAPP_MEDIA_MAX_BYTES,
       );
+      if (!data) return skip('berkas tidak ditemukan di WAHA atau melebihi batas ukuran');
       // Tipe dari isi berkas, bukan dari klaim WAHA.
-      const mimetype = data && detectChatMedia(data);
-      if (!data || !mimetype) return;
+      const mimetype = detectChatMedia(data, msg.mediaFilename ?? '');
+      if (!mimetype) return skip('berkas kosong atau melebihi batas ukuran');
       await this.prisma.whatsappMessageMedia.create({
-        data: { messageId, mimetype, size: data.length, data },
+        data: { messageId, mimetype, filename: msg.mediaFilename, size: data.length, data },
       });
     } catch (err) {
-      this.logger.warn(`Media pesan tidak disimpan: ${(err as Error).name}`);
+      skip(`unduhan gagal (${(err as Error).name})`);
     }
   }
 

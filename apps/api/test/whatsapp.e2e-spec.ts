@@ -811,7 +811,7 @@ describe('WhatsApp (WAHA)', () => {
         await viewer.agent.get(`/api/whatsapp/messages/${id}/media`).expect(403);
       });
 
-      it('tipe diputuskan dari isi berkas: SVG/PDF yang diklaim gambar tidak disimpan, pesannya tetap masuk', async () => {
+      it('tipe diputuskan dari isi berkas: SVG yang mengaku gambar disimpan hanya sebagai unduhan, PDF dikenali', async () => {
         await linkOperator();
         waha.files.set(url('X1.png'), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
         waha.files.set(url('X2.png'), Buffer.from('%PDF-1.7'));
@@ -821,10 +821,86 @@ describe('WhatsApp (WAHA)', () => {
         ])
           expect((await hook('message', media(id, file, 'image/png'))).body.status).toBe('created');
         expect(await prisma.whatsappMessage.count()).toBe(2);
-        expect(await prisma.whatsappMessageMedia.count()).toBe(0);
+        const stored = await prisma.whatsappMessageMedia.findMany({ orderBy: { size: 'asc' } });
+        expect(stored.map((m) => m.mimetype).sort()).toEqual([
+          'application/octet-stream',
+          'application/pdf',
+        ]);
+        // Tidak pernah ditampilkan inline sebagai gambar: SVG yang tersimpan hanya bisa diunduh.
+        const svg = await prisma.whatsappMessageMedia.findFirstOrThrow({
+          where: { mimetype: 'application/octet-stream' },
+        });
+        const res = await operator.agent
+          .get(`/api/whatsapp/messages/${svg.messageId}/media`)
+          .expect(200);
+        expect(res.headers['content-type']).toBe('application/octet-stream');
+        expect(res.headers['content-disposition']).toMatch(/^attachment/);
       });
 
-      it('gagal mengunduh, berkas hilang, terlalu besar, atau bukan gambar: webhook tetap sukses tanpa media', async () => {
+      it('dokumen, PDF, dan suara dari pelanggan disimpan dengan nama berkas; PDF dan suara tampil inline, sisanya diunduh', async () => {
+        await linkOperator();
+        const PDF = Buffer.from('%PDF-1.7\n%isi');
+        const PPTX = Buffer.concat([
+          Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+          Buffer.from('ppt/presentation.xml'),
+        ]);
+        const OGG = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(30)]);
+        const doc = (id: string, file: string, mimetype: string, filename: string) =>
+          inbound(id, filename, {
+            hasMedia: true,
+            media: { mimetype, url: url(file), filename },
+          });
+        waha.files.set(url('P1.pdf'), PDF);
+        waha.files.set(url('P2.pptx'), PPTX);
+        waha.files.set(url('P3.ogg'), OGG);
+        await hook('message', doc('P1', 'P1.pdf', 'application/pdf', 'Laporan Q3 (final).pdf'));
+        await hook(
+          'message',
+          doc('P2', 'P2.pptx', 'application/octet-stream', '../Perbandingan AI.pptx'),
+        );
+        await hook(
+          'message',
+          inbound('P3', '', {
+            hasMedia: true,
+            media: { mimetype: 'audio/ogg; codecs=opus', url: url('P3.ogg') },
+          }),
+        );
+
+        const msgs: Array<{ id: string; media: Record<string, unknown> | null }> = (await thread())
+          .messages;
+        const byName = (n: string | null) => msgs.find((m) => m.media?.filename === n)!;
+        expect(byName('Laporan Q3 (final).pdf').media).toMatchObject({
+          mimetype: 'application/pdf',
+          size: PDF.length,
+        });
+        // Nama dibersihkan dari folder; tipe Office dikenali dari isi, bukan klaim WAHA.
+        expect(byName('Perbandingan AI.pptx').media).toMatchObject({
+          mimetype: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        });
+        expect(byName(null).media).toMatchObject({ mimetype: 'audio/ogg' });
+
+        const get = (id: string, q = '') =>
+          operator.agent.get(`/api/whatsapp/messages/${id}/media${q}`).expect(200);
+        const pdf = await get(byName('Laporan Q3 (final).pdf').id);
+        expect(pdf.headers['content-disposition']).toBe(
+          "inline; filename*=UTF-8''Laporan%20Q3%20%28final%29.pdf",
+        );
+        expect(pdf.headers['content-security-policy']).toContain('sandbox');
+        expect((await get(byName(null).id)).headers['content-disposition']).toMatch(/^inline/);
+        const pptx = await get(byName('Perbandingan AI.pptx').id);
+        expect(pptx.headers['content-disposition']).toMatch(
+          /^attachment; filename\*=UTF-8''Perbandingan%20AI\.pptx$/,
+        );
+        expect(pptx.headers['content-security-policy']).toContain('sandbox');
+        // ?download=1 memaksa unduh walau bisa ditampilkan.
+        expect(
+          (await get(byName('Laporan Q3 (final).pdf').id, '?download=1')).headers[
+            'content-disposition'
+          ],
+        ).toMatch(/^attachment/);
+      });
+
+      it('gagal mengunduh, berkas hilang, atau terlalu besar: webhook tetap sukses tanpa media', async () => {
         await linkOperator();
         waha.mediaFails = true;
         waha.files.set(url('F1.webp'), WEBP);
@@ -835,7 +911,7 @@ describe('WhatsApp (WAHA)', () => {
         expect((await hook('message', media('F2', 'F2.webp', 'image/webp'))).body.status).toBe(
           'created',
         );
-        waha.files.set(url('F3.jpg'), Buffer.alloc(5 * 1024 * 1024 + 1, 0xff));
+        waha.files.set(url('F3.jpg'), Buffer.alloc(20 * 1024 * 1024 + 1, 0xff));
         await hook('message', media('F3', 'F3.jpg', 'image/jpeg'));
         const v = await hook(
           'message',
@@ -845,12 +921,13 @@ describe('WhatsApp (WAHA)', () => {
           }),
         );
         expect(v.body.status).toBe('created');
-        expect(waha.downloads).not.toContain(url('F4.ogg'));
+        // Suara kini diunduh juga; berkasnya tidak ada di WAHA, jadi tetap tanpa media.
+        expect(waha.downloads).toContain(url('F4.ogg'));
         expect(await prisma.whatsappMessage.count()).toBe(4);
         expect(await prisma.whatsappMessageMedia.count()).toBe(0);
       });
 
-      it('video MP4 dari pelanggan disimpan; MOV yang mengaku MP4 tidak', async () => {
+      it('video dari pelanggan disimpan dengan tipe dari isinya: MP4 tetap MP4, MOV yang mengaku MP4 jadi QuickTime', async () => {
         await linkOperator();
         const file = (brand: string) =>
           Buffer.from(`\0\0\0\x18ftyp${brand}\0\0\0\0isommp42`, 'latin1');
@@ -859,7 +936,7 @@ describe('WhatsApp (WAHA)', () => {
         await hook('message', media('V1', 'V1.mp4', 'video/mp4'));
         await hook('message', media('V2', 'V2.mp4', 'video/mp4'));
         const stored = await prisma.whatsappMessageMedia.findMany();
-        expect(stored.map((m) => m.mimetype)).toEqual(['video/mp4']);
+        expect(stored.map((m) => m.mimetype).sort()).toEqual(['video/mp4', 'video/quicktime']);
       });
 
       it('pesan ganda (webhook diulang) tidak menggandakan media, dan menghapus chat ikut menghapus media', async () => {
@@ -2370,7 +2447,10 @@ describe('WhatsApp (WAHA)', () => {
           });
           const thread = (await operator.agent.get(`/api/whatsapp/chats/${chat.id}`).expect(200))
             .body;
-          expect(thread.messages[0].media).toEqual({ mimetype: 'image/jpeg' });
+          expect(thread.messages[0].media).toMatchObject({
+            mimetype: 'image/jpeg',
+            filename: 'foto-promo.jpg',
+          });
           const list = (await operator.agent.get('/api/whatsapp/broadcasts').expect(200)).body;
           expect(list[0].attachment).toMatchObject({ filename: 'foto-promo.jpg' });
           const audit = await prisma.auditLog.findMany({

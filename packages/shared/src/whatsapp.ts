@@ -332,20 +332,23 @@ export function detectAttachmentMime(
   return null;
 }
 
-/** Gambar dan stiker dari chat yang disimpan agar tampil di dashboard (maks. 5 MB). */
-export const WHATSAPP_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+/** Batas satu berkas dari chat yang disimpan ke database (BYTEA); lebih besar dari ini hanya tersimpan penandanya. */
+export const WHATSAPP_MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+
+/** Tipe yang bisa dilihat atau diputar langsung di dashboard; selain ini hanya diunduh. */
+export const isPreviewableMedia = (mimetype: string) =>
+  /^(image|video|audio)\//.test(mimetype) || mimetype === 'application/pdf';
 
 /**
- * Media chat yang disimpan agar tampil di dashboard: gambar (maks. 5 MB) atau video MP4 (maks. 16 MB), dikenali dari
- * isinya. Null = tidak disimpan, pesannya tampil sebagai penanda.
+ * Tipe berkas dari chat yang disimpan agar bisa dilihat atau diunduh di dashboard, dikenali dari isinya dan bukan
+ * dari klaim WAHA. Berkas yang tidak dikenali tetap disimpan sebagai `application/octet-stream` (hanya bisa diunduh).
+ * Null = kosong atau lebih besar dari batas, tidak disimpan.
  */
-export function detectChatMedia(bytes: Uint8Array) {
-  const image = detectImageMime(bytes);
-  if (image) return bytes.length <= WHATSAPP_MEDIA_MAX_BYTES ? image : null;
-  const video = detectAttachmentMime(bytes) === 'video/mp4';
-  return video && bytes.length <= BROADCAST_ATTACHMENT_TYPES['video/mp4'].maxBytes
-    ? ('video/mp4' as const)
-    : null;
+export function detectChatMedia(bytes: Uint8Array, filename = ''): string | null {
+  if (bytes.length === 0 || bytes.length > WHATSAPP_MEDIA_MAX_BYTES) return null;
+  return (
+    detectImageMime(bytes) ?? detectAttachmentMime(bytes, filename) ?? 'application/octet-stream'
+  );
 }
 
 /**

@@ -86,32 +86,43 @@ webhook lewat environment container WAHA dengan:
 WAHA_WEBHOOK_MASTER_SECRET=... node infrastructure/scripts/waha-webhook-secret.mjs default http://api:4000/api/webhooks/waha
 ```
 
-## Gambar dan stiker di chat
+## Berkas di chat (gambar, video, suara, dokumen)
 
-Pesan masuk (dan pesan yang diketik dari ponsel) yang berisi **gambar atau stiker** tampil di chat, tidak lagi hanya
-`[Lampiran: image/webp]`.
+Semua lampiran dari pelanggan (dan pesan yang diketik dari ponsel) disimpan di database dan bisa dilihat atau
+diunduh dari chat. Sebelumnya hanya gambar, stiker, dan MP4.
 
 - **Alur:** webhook membawa `media.url` dari WAHA (`http://localhost:3000/api/files/<sesi>/<berkas>`). API mengunduh
   berkas itu dari server WAHA yang dikonfigurasi (`WAHA_BASE_URL`) dengan kunci API; host di payload **tidak pernah
   dihubungi**, dan hanya path `/api/files/<sesi ini>/<berkas>` yang diterima. Tanpa itu pesan tetap masuk sebagai penanda.
-- **Yang disimpan:** JPEG, PNG, GIF, dan WebP (stiker WhatsApp = WebP), maks. 5 MB. Tipe ditentukan dari **isi**
-  berkas, bukan klaim WAHA, jadi SVG atau berkas lain yang mengaku gambar tidak disimpan. Video MP4 (maks. 16 MB) juga disimpan. Suara dan dokumen
-  tidak diunduh.
+- **Yang disimpan:** apa saja, maks. **20 MB** per berkas (`WHATSAPP_MEDIA_MAX_BYTES`). Tipe ditentukan dari **isi**
+  berkas, bukan klaim WAHA. Yang tidak dikenali (teks, ZIP, SVG, dll.) disimpan sebagai `application/octet-stream`
+  dan **hanya bisa diunduh**, tidak pernah ditampilkan. Nama berkas asli (`media.filename`) ikut disimpan setelah
+  dibersihkan dari folder dan karakter kontrol.
+- **Tampilan:** gambar/stiker dan video tampil langsung; suara punya pemutar; PDF punya **Pratinjau** (tab baru,
+  penampil bawaan browser); Word/Excel/PowerPoint dan berkas lain berupa kartu berkas (nama, ukuran). Semuanya punya
+  **Unduh**. Office tidak punya pratinjau: tanpa layanan konversi (atau mengirim berkas ke pihak ketiga) browser tidak
+  bisa menampilkannya.
 - **Penyimpanan:** tabel `whatsapp_message_media` (BYTEA), terpisah dari pesan supaya daftar pesan tidak memuat isi
-  berkas. Ikut terhapus bersama pesan dan chat-nya. Pesan yang gambarnya gagal diunduh (WAHA mati, berkas hilang)
-  tetap tersimpan sebagai penanda, dan webhook tetap dijawab sukses.
-- **Akses:** `GET /whatsapp/messages/:id/media`, dengan cakupan yang sama dengan chat (pemilik nomor; Super Admin
-  melihat semua). Respons memakai `X-Content-Type-Options: nosniff` dan CSP `sandbox`, `Cache-Control: private`.
-- **Privasi:** foto dan stiker pelanggan sekarang ikut tersimpan di database SMGE dan terlihat oleh pemilik nomor dan
-  **Super Admin**. Tidak ada masa simpan otomatis; hapus chat untuk menghapusnya.
-- **Gambar yang dikirim dari SMGE** (kirim terjadwal) juga tampil: setelah terkirim, salinan gambarnya disimpan di
-  pesan itu. Hanya gambar (JPEG), bukan PDF. Isi lampiran kirim terjadwal sendiri tetap dihapus begitu pengiriman
-  selesai; yang tinggal adalah **satu salinan per pesan**, jadi 100 penerima dengan gambar 5 MB berarti sampai 500 MB di
-  database (gambar biasa jauh lebih kecil). Pertimbangkan ini sebelum mengirim gambar besar ke banyak penerima.
-- **Tidak mencakup:** gambar dari **riwayat yang diimpor** (sinkronisasi memakai `downloadMedia=false`) tetap berupa
-  penanda.
+  berkas. Ikut terhapus bersama pesan dan chat-nya. Pesan yang berkasnya gagal diunduh (WAHA mati, berkas hilang,
+  lebih dari 20 MB) tetap tersimpan sebagai penanda, dan webhook tetap dijawab sukses. Penyebabnya ditulis di log API
+  (`Lampiran pesan tidak disimpan: …`), tanpa isi berkas. Pesan "webhook tanpa media.url" berarti WAHA tidak
+  mengunduh media: cek `WHATSAPP_DOWNLOAD_MEDIA` di WAHA.
+- **Akses:** `GET /whatsapp/messages/:id/media` (tambahkan `?download=1` untuk memaksa unduh), dengan cakupan yang
+  sama dengan chat (pemilik nomor; Super Admin melihat semua). Respons memakai `X-Content-Type-Options: nosniff`, CSP
+  `sandbox`, dan `Cache-Control: private`. Hanya gambar, video, suara, dan PDF yang `inline`; selain itu `attachment`.
+- **Privasi dan risiko:** berkas pelanggan sekarang ikut tersimpan di database SMGE dan terlihat oleh pemilik nomor dan
+  **Super Admin**. Tidak ada masa simpan otomatis; hapus chat untuk menghapusnya. Pelanggan bisa mengirim berkas apa
+  saja, jadi **dokumen yang diunduh bisa berisi malware**; tidak ada pemindaian virus. Database bertambah sebesar
+  berkas yang masuk (sampai 20 MB per pesan): pantau ukuran tabel ini dan pertimbangkan object storage bila besar.
+- **Gambar yang dikirim dari SMGE** (kirim terjadwal) juga tampil: setelah terkirim, salinan gambar atau videonya
+  disimpan di pesan itu. PDF dan dokumen yang dikirim tidak disalin. Isi lampiran kirim terjadwal sendiri tetap dihapus
+  begitu pengiriman selesai; yang tinggal adalah **satu salinan per pesan**, jadi 100 penerima dengan gambar 5 MB berarti
+  sampai 500 MB di database (gambar biasa jauh lebih kecil). Pertimbangkan ini sebelum mengirim gambar besar ke banyak
+  penerima.
+- **Tidak mencakup:** berkas dari **riwayat yang diimpor** (sinkronisasi memakai `downloadMedia=false`) tetap berupa
+  penanda, dan berkas yang diterima **sebelum** perubahan ini tidak diunduh ulang.
 - Di dashboard, stiker (WebP tanpa keterangan) tampil kecil, foto tampil sampai tinggi 288 px, dan daftar chat menulis
-  "Gambar" untuk pesan gambar tanpa keterangan.
+  "Gambar", "Video", atau "Suara" untuk pesan tanpa keterangan.
 
 ## Memulai chat duluan
 
@@ -298,7 +309,7 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
   tanda tangan salah, atau kunci tak dikenal: 401 dengan pesan yang sama. Pemilik chat selalu dari baris sesi di
   database, tidak pernah dari body.
 - **Hanya chat 1:1** (`@c.us`, `@lid`). Grup, status, broadcast, dan channel diabaikan. Lampiran disimpan sebagai
-  penanda `[Lampiran: <mimetype>]`; hanya gambar dan stiker yang berkasnya diunduh (lihat _Gambar dan stiker di chat_).
+  penanda `[Lampiran: <mimetype>]`; berkas lampiran dari pesan baru diunduh (lihat _Berkas di chat_).
 - **Idempotensi.** Event yang sama tidak menggandakan pesan; gema pesan yang dikirim dari SMGE diadopsi.
   Mengirim ulang dengan `clientMessageId` yang sama tidak mengirim dua kali.
 - **Tulis dulu, kirim kemudian.** Pesan keluar disimpan `SENDING` sebelum memanggil WAHA. Yang macet lebih dari

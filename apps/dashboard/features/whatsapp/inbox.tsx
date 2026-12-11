@@ -12,8 +12,10 @@ import {
   Check,
   CheckCheck,
   Clock,
+  Download,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Loader2,
   MessageCircle,
   MessageSquarePlus,
@@ -57,17 +59,21 @@ function Ticks({ status }: { status: WhatsappMessageDto['status'] }) {
 }
 
 /**
- * Teks di bawah gambar. Pesan gambar disimpan dengan baris penanda `[Lampiran: …]` (diikuti keterangan bila ada);
- * karena gambarnya sendiri tampil, baris itu dibuang.
+ * Teks di bawah lampiran. Pesan lampiran disimpan dengan baris penanda `[Lampiran: …]` (diikuti keterangan bila ada);
+ * karena lampirannya sendiri tampil, baris itu dibuang. WhatsApp mengisi isi pesan dokumen dengan nama berkas, yang
+ * sudah tampil di kartu berkas.
  */
-const captionOf = (m: WhatsappMessageDto) =>
-  m.media ? m.body.replace(/^\[Lampiran: [^\]]*\]\n?/, '') : m.body;
+const captionOf = (m: WhatsappMessageDto) => {
+  if (!m.media) return m.body;
+  const text = m.body.replace(/^\[Lampiran: [^\]]*\]\n?/, '');
+  return text.trim() === m.media.filename ? '' : text;
+};
 
 /** Pratinjau daftar chat: pesan gambar tanpa keterangan tertulis `[Lampiran: image/…]`, ditampilkan sebagai "Gambar". */
 function previewLabel(preview: string | null) {
   if (!preview) return 'Belum ada pesan';
-  const kind = /^\[Lampiran: (image|video)\/[^\]]*\]$/.exec(preview)?.[1];
-  return kind ? (kind === 'image' ? 'Gambar' : 'Video') : preview;
+  const kind = /^\[Lampiran: (image|video|audio)\/[^\]]*\]$/.exec(preview)?.[1];
+  return kind ? { image: 'Gambar', video: 'Video', audio: 'Suara' }[kind] : preview;
 }
 
 function MessageImage({ m, onLoad }: { m: WhatsappMessageDto; onLoad?: () => void }) {
@@ -108,6 +114,58 @@ function MessageVideo({ m, onLoad }: { m: WhatsappMessageDto; onLoad?: () => voi
   );
 }
 
+const mediaUrl = (m: WhatsappMessageDto, download = false) =>
+  `/api/whatsapp/messages/${m.id}/media${download ? '?download=1' : ''}`;
+
+/** Unduh berkas asli dari database; nama berkas dibawa server lewat Content-Disposition. */
+function DownloadLink({ m, label = 'Unduh' }: { m: WhatsappMessageDto; label?: string }) {
+  return (
+    <a
+      href={mediaUrl(m, true)}
+      download
+      className="inline-flex min-h-8 items-center gap-1 rounded-md text-xs font-medium text-brand-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <Download className="size-3.5" aria-hidden />
+      {label}
+    </a>
+  );
+}
+
+/** Suara, PDF, dan dokumen lain: kartu dengan nama berkas, ukuran, pemutar (suara), Pratinjau (PDF), dan Unduh. */
+function MessageFile({ m }: { m: WhatsappMessageDto }) {
+  const media = m.media!;
+  const isAudio = media.mimetype.startsWith('audio/');
+  const name = media.filename ?? (isAudio ? 'Pesan suara' : 'Berkas');
+  return (
+    <div className="mb-1 min-w-52 space-y-2 rounded-lg border bg-background/40 p-2.5">
+      <div className="flex items-center gap-2.5">
+        <FileText className="size-8 shrink-0 text-muted-foreground" aria-hidden />
+        <div className="min-w-0">
+          <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">{name}</p>
+          <p className="text-xs text-muted-foreground">{formatSize(media.size)}</p>
+        </div>
+      </div>
+      {isAudio && (
+        // eslint-disable-next-line jsx-a11y/media-has-caption -- pesan suara pelanggan, tidak ada teks pendamping
+        <audio src={mediaUrl(m)} controls preload="none" aria-label={name} className="w-full" />
+      )}
+      <div className="flex flex-wrap items-center gap-x-4">
+        {media.mimetype === 'application/pdf' && (
+          <a
+            href={mediaUrl(m)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-8 items-center gap-1 rounded-md text-xs font-medium text-brand-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            Pratinjau
+          </a>
+        )}
+        <DownloadLink m={m} />
+      </div>
+    </div>
+  );
+}
+
 function Bubble({ m, onMediaLoad }: { m: WhatsappMessageDto; onMediaLoad?: () => void }) {
   const out = m.direction === 'OUTBOUND';
   return (
@@ -122,9 +180,17 @@ function Bubble({ m, onMediaLoad }: { m: WhatsappMessageDto; onMediaLoad?: () =>
       >
         {m.media &&
           (m.media.mimetype.startsWith('video/') ? (
-            <MessageVideo m={m} onLoad={onMediaLoad} />
+            <>
+              <MessageVideo m={m} onLoad={onMediaLoad} />
+              <DownloadLink m={m} />
+            </>
+          ) : m.media.mimetype.startsWith('image/') ? (
+            <>
+              <MessageImage m={m} onLoad={onMediaLoad} />
+              <DownloadLink m={m} />
+            </>
           ) : (
-            <MessageImage m={m} onLoad={onMediaLoad} />
+            <MessageFile m={m} />
           ))}
         {(!m.media || captionOf(m).trim()) && (
           <p className="whitespace-pre-wrap break-words">{captionOf(m)}</p>
