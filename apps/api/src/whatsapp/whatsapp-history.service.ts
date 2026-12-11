@@ -14,6 +14,7 @@ import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { WAHA_GATEWAY, WahaError, type WahaGateway } from './waha-gateway';
 import { WhatsappIngestService, parseWahaMessage, previewOf } from './whatsapp-ingest.service';
+import { WhatsappSessionService } from './whatsapp-session.service';
 
 const LEASE_MS = 15 * 60_000;
 /**
@@ -48,6 +49,7 @@ export class WhatsappHistoryService implements OnApplicationBootstrap, OnModuleD
   constructor(
     private readonly prisma: PrismaService,
     private readonly ingest: WhatsappIngestService,
+    private readonly sessions: WhatsappSessionService,
     @Inject(WAHA_GATEWAY) private readonly gateway: WahaGateway | null,
   ) {}
 
@@ -84,7 +86,7 @@ export class WhatsappHistoryService implements OnApplicationBootstrap, OnModuleD
   async runDue() {
     if (!this.gateway || !env().WAHA_HISTORY_SYNC) return { synced: 0 };
     const rows = await this.prisma.wahaSession.findMany({
-      where: { lastStatus: 'WORKING', user: { status: 'ACTIVE' } },
+      where: { lastStatus: 'WORKING', deletedAt: null, user: { status: 'ACTIVE' } },
     });
     let synced = 0;
     for (const row of rows) {
@@ -99,7 +101,7 @@ export class WhatsappHistoryService implements OnApplicationBootstrap, OnModuleD
     if (!this.gateway || !env().WAHA_HISTORY_SYNC)
       throw new ServiceUnavailableException('Sinkronisasi riwayat belum diaktifkan di server ini.');
     const row = await this.prisma.wahaSession.findFirst({
-      where: { id: sessionId, userId: user.id },
+      where: { id: sessionId, userId: user.id, deletedAt: null },
     });
     if (!row) throw new NotFoundException('Nomor WhatsApp tidak ditemukan.');
     if (row.lastStatus !== 'WORKING')
@@ -136,6 +138,8 @@ export class WhatsappHistoryService implements OnApplicationBootstrap, OnModuleD
     let result: HistoryResult = { chats: 0, imported: 0 };
     let error: string | null = null;
     try {
+      const me = (await this.gateway.getSession(row.sessionName))?.meId;
+      if (!(await this.sessions.acceptsNumber(row, me))) throw new WahaError('number_mismatch');
       result = await this.importHistory(row, this.gateway);
     } catch (e) {
       error =

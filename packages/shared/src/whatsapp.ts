@@ -202,6 +202,22 @@ export const whatsappCheckNumbersSchema = z.object({
 });
 export type WhatsappCheckNumbersInput = z.infer<typeof whatsappCheckNumbersSchema>;
 
+/** Cek riwayat "sudah pernah dihubungi" untuk sekelompok nomor (daftar penerima atau hasil pencarian kontak). */
+export const whatsappContactHistorySchema = z.object({
+  phones: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(8)
+        .max(24)
+        .regex(/^\+?[\d\s().-]+$/),
+    )
+    .min(1)
+    .max(500),
+});
+export type WhatsappContactHistoryInput = z.infer<typeof whatsappContactHistorySchema>;
+
 export const WHATSAPP_BROADCAST_MAX_MESSAGE = 1000;
 
 /** Batas teks (caption) pesan yang membawa lampiran; WhatsApp memotong/menolak yang lebih panjang. */

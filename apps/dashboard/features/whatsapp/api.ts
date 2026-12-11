@@ -4,6 +4,7 @@ import type {
   WhatsappBroadcastDto,
   WhatsappChatDto,
   WhatsappChatListDto,
+  WhatsappContactHistoryDto,
   WhatsappContactsDto,
   WhatsappConfigDto,
   WhatsappOptOutDto,
@@ -254,5 +255,22 @@ export function useBroadcastAction(action: 'pause' | 'resume' | 'cancel') {
     mutationFn: (id: string) =>
       api.post<WhatsappBroadcastDetailDto>(`/whatsapp/broadcasts/${id}/${action}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+/** Nomor mana di daftar ini yang sudah pernah dihubungi (oleh siapa pun); hasilnya dipetakan per nomor. */
+export function useContactHistory(phones: string[]) {
+  const key = [...new Set(phones)].sort().slice(0, 500).join(',');
+  return useQuery({
+    queryKey: [...KEY, 'contact-history', key],
+    queryFn: () =>
+      api.post<WhatsappContactHistoryDto>('/whatsapp/contact-history', {
+        phones: key.split(','),
+      }),
+    enabled: key !== '',
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+    retry: false,
+    select: (d) => new Map(d.items.map((i) => [i.phone, i])),
   });
 }

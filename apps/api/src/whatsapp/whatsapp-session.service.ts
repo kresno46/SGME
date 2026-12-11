@@ -38,6 +38,9 @@ function eventsOutdated(s: WahaSessionInfo | null) {
   return !!s && s.webhookCount > 0 && !WEBHOOK_EVENTS.every((e) => s.webhookEvents.includes(e));
 }
 
+/** `628…@c.us` (kadang dengan akhiran perangkat `:12`) menjadi digitnya saja. */
+const phoneOf = (meId: string) => meId.split(/[@:]/)[0]!;
+
 type Row = WahaSession & { _count: { chats: number } };
 const WITH_COUNT = { _count: { select: { chats: true } } } as const;
 
@@ -94,7 +97,7 @@ export class WhatsappSessionService {
   /** Sesi milik user itu sendiri; milik orang lain (termasuk bagi Super Admin) dianggap tidak ada. */
   private async own(user: RequestUser, id: string): Promise<Row> {
     const row = await this.prisma.wahaSession.findFirst({
-      where: { id, userId: user.id },
+      where: { id, userId: user.id, deletedAt: null },
       include: WITH_COUNT,
     });
     if (!row) throw new NotFoundException('Nomor WhatsApp tidak ditemukan.');
@@ -121,7 +124,7 @@ export class WhatsappSessionService {
         lastStatus: status,
         lastStatusAt: now,
         connectionLostAt: lost,
-        ...(status === 'WORKING' ? { duplicateBlockedAt: null } : {}),
+        ...(status === 'WORKING' ? { duplicateBlockedAt: null, numberMismatchAt: null } : {}),
         // Menunggu pemindaian = pasangan baru: riwayat dari ponsel yang baru perlu disinkronkan dari awal.
         ...(status === 'SCAN_QR_CODE' && row.lastStatus !== 'SCAN_QR_CODE'
           ? { historySyncedAt: null, historySyncRuns: 0, historyChats: 0, historySyncError: null }
@@ -153,41 +156,58 @@ export class WhatsappSessionService {
       eventsOutdated: eventsOutdated(info),
       connectionLost: lost,
       duplicateBlocked: row.duplicateBlockedAt != null,
+      lockedNumber: row.numberMismatchAt ? maskPhone(row.ownPhone) : null,
     };
   }
 
+  /** `false` = slot ini berisi chat dari nomor lain, jadi `meId` tidak boleh mengisinya. */
+  async acceptsNumber(row: Pick<WahaSession, 'id' | 'ownPhone'>, meId?: string | null) {
+    if (!meId || !row.ownPhone || row.ownPhone === phoneOf(meId)) return true;
+    return (await this.prisma.whatsappChat.count({ where: { sessionId: row.id } })) === 0;
+  }
+
   /**
-   * Satu nomor WhatsApp hanya boleh tertaut di satu slot: dua sesi untuk nomor yang sama menggandakan setiap chat dan
-   * menggandakan pemakaian batas kirim nomor itu. Slot yang lebih dulu dibuat dipertahankan; yang lain diputus dan
-   * diberi penanda supaya pemiliknya tahu alasannya. Mengembalikan jumlah sesi yang diputus.
-   * shortcut: yang dipertahankan ditentukan dari urutan pembuatan slot, bukan siapa yang memindai lebih dulu.
+   * Mencatat nomor yang tertaut di tiap slot (`ownPhone`, dipakai CRM) dan menegakkan dua aturan: slot yang berisi chat
+   * hanya untuk nomor yang sama, dan satu nomor hanya boleh tertaut di satu slot (dua sesi menggandakan setiap chat dan
+   * pemakaian batas kirimnya). Yang melanggar diputus dan diberi penanda. `live` ikut diperbarui untuk yang diputus.
+   * shortcut: pada nomor ganda, yang dipertahankan ditentukan dari urutan pembuatan slot, bukan siapa yang memindai lebih dulu.
    */
-  async disconnectDuplicates(bulk?: Map<string, WahaSessionInfo>): Promise<number> {
+  async enforceNumbers(live?: Map<string, WahaSessionInfo>): Promise<number> {
     if (!this.gateway) return 0;
-    const live = bulk ?? (await this.gateway.listSessions());
-    const rows = await this.prisma.wahaSession.findMany({ orderBy: { createdAt: 'asc' } });
+    const bulk = live ?? (await this.gateway.listSessions());
+    const rows = await this.prisma.wahaSession.findMany({
+      where: { deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+    });
     const kept = new Set<string>();
     let blocked = 0;
     for (const r of rows) {
-      const info = live.get(r.sessionName);
+      const info = bulk.get(r.sessionName);
       if (info?.status !== 'WORKING' || !info.meId) continue;
-      if (!kept.has(info.meId)) {
-        kept.add(info.meId);
-        continue;
+      const phone = phoneOf(info.meId);
+      const wrongNumber = !(await this.acceptsNumber(r, info.meId));
+      if (!wrongNumber) {
+        if (r.ownPhone !== phone)
+          await this.prisma.wahaSession.update({ where: { id: r.id }, data: { ownPhone: phone } });
+        if (!kept.has(phone)) {
+          kept.add(phone);
+          continue;
+        }
       }
       try {
         await this.gateway.logoutSession(r.sessionName);
       } catch (e) {
-        this.logger.warn(`Gagal memutus sesi ganda (${e instanceof WahaError ? e.code : 'error'})`);
+        this.logger.warn(`Gagal memutus sesi (${e instanceof WahaError ? e.code : 'error'})`);
         continue;
       }
+      bulk.set(r.sessionName, { ...info, status: 'STOPPED', meId: null, mePushName: null });
       await this.recordStatus(r, 'STOPPED', true);
       await this.prisma.wahaSession.update({
         where: { id: r.id },
-        data: { duplicateBlockedAt: new Date() },
+        data: wrongNumber ? { numberMismatchAt: new Date() } : { duplicateBlockedAt: new Date() },
       });
       await this.audit.log({
-        action: 'whatsapp.session.duplicate_blocked',
+        action: `whatsapp.session.${wrongNumber ? 'number_mismatch' : 'duplicate_blocked'}`,
         entityType: 'waha_session',
         entityId: r.id,
       });
@@ -238,11 +258,13 @@ export class WhatsappSessionService {
 
   /** Semua nomor milik user, dengan status langsung dari WAHA (satu panggilan untuk semuanya). */
   async list(user: RequestUser): Promise<WhatsappSessionDto[]> {
-    const rows = await this.prisma.wahaSession.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'asc' },
-      include: WITH_COUNT,
-    });
+    const read = () =>
+      this.prisma.wahaSession.findMany({
+        where: { userId: user.id, deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        include: WITH_COUNT,
+      });
+    let rows = await read();
     if (!rows.length) return [];
     if (!this.gateway)
       return this.withUsage(rows.map((r) => this.dto(r, null, 'not_configured', false)));
@@ -253,9 +275,10 @@ export class WhatsappSessionService {
       if (!(e instanceof WahaError)) throw e;
       return this.withUsage(rows.map((r) => this.dto(r, null, e.code, false)));
     }
-    await this.disconnectDuplicates(bulk).catch((e) =>
-      this.logger.warn(`Pemeriksaan nomor ganda gagal: ${(e as Error).name}`),
+    await this.enforceNumbers(bulk).catch((e) =>
+      this.logger.warn(`Pemeriksaan nomor gagal: ${(e as Error).name}`),
     );
+    rows = await read(); // penanda yang baru dipasang harus ikut terbaca
     return this.withUsage(
       await Promise.all(
         rows.map(async (r) => {
@@ -270,7 +293,7 @@ export class WhatsappSessionService {
   /** Keadaan tersimpan tanpa memanggil WAHA; aman dipanggil sering untuk spanduk "terputus". */
   async health(user: RequestUser) {
     const rows = await this.prisma.wahaSession.findMany({
-      where: { userId: user.id },
+      where: { userId: user.id, deletedAt: null },
       select: { id: true, label: true, connectionLostAt: true },
     });
     return {
@@ -331,7 +354,9 @@ export class WhatsappSessionService {
   async create(user: RequestUser, input: WhatsappNumberInput, meta: RequestMeta) {
     this.gw();
     const e = env();
-    const mine = await this.prisma.wahaSession.count({ where: { userId: user.id } });
+    const mine = await this.prisma.wahaSession.count({
+      where: { userId: user.id, deletedAt: null },
+    });
     const limit = e.WAHA_SESSION_NAME ? 1 : e.WAHA_MAX_SESSIONS_PER_USER;
     if (mine >= limit)
       throw new ConflictException(
@@ -339,7 +364,9 @@ export class WhatsappSessionService {
           ? 'Server WAHA ini hanya mendukung satu nomor.'
           : `Maksimal ${limit} nomor WhatsApp per pengguna.`,
       );
-    if ((await this.prisma.wahaSession.count()) >= e.WAHA_MAX_SESSIONS)
+    if (
+      (await this.prisma.wahaSession.count({ where: { deletedAt: null } })) >= e.WAHA_MAX_SESSIONS
+    )
       throw new ConflictException('Batas jumlah nomor WhatsApp di server ini sudah tercapai.');
     let row: Row;
     try {
@@ -429,9 +456,9 @@ export class WhatsappSessionService {
   }
 
   /**
-   * Menghapus nomor dari SMGE dan WAHA. Hanya bila belum tersambung. Nomor yang punya chat hanya terhapus bila
-   * pemanggil meminta `withChats` secara eksplisit: riwayat chat tidak pernah ikut terhapus diam-diam. Dengan
-   * `withChats`, chat, pesan, media, dan kirim terjadwal nomor itu ikut terhapus (cascade); daftar larangan kontak tidak.
+   * Menghapus nomor dari tampilan SMGE dan sesinya dari WAHA. Hanya bila belum tersambung. Barisnya hanya ditandai
+   * `deletedAt`: chat, pesan, media, dan riwayat kirim terjadwal tetap di database (arsip CRM). Nomor yang punya chat
+   * hanya terhapus bila pemanggil meminta `withChats` secara eksplisit. Kirim terjadwal yang belum selesai dibatalkan.
    */
   async remove(user: RequestUser, id: string, meta: RequestMeta, withChats = false) {
     const gw = this.gw();
@@ -447,7 +474,34 @@ export class WhatsappSessionService {
     } catch (e) {
       this.fail(e);
     }
-    await this.prisma.wahaSession.delete({ where: { id: row.id } });
+    const unfinished: Prisma.WhatsappBroadcastWhereInput = {
+      sessionId: row.id,
+      status: { in: ['RUNNING', 'PAUSED'] },
+    };
+    await this.prisma.$transaction([
+      this.prisma.whatsappBroadcastRecipient.updateMany({
+        where: { status: 'PENDING', broadcast: unfinished },
+        data: { status: 'SKIPPED', reason: 'cancelled' },
+      }),
+      this.prisma.whatsappBroadcastAttachment.updateMany({
+        where: { broadcast: unfinished },
+        data: { data: null },
+      }),
+      this.prisma.whatsappBroadcast.updateMany({
+        where: unfinished,
+        data: { status: 'CANCELLED', nextSendAt: null, finishedAt: new Date() },
+      }),
+      this.prisma.wahaSession.update({
+        where: { id: row.id },
+        // Nama sesi dilepas supaya bisa dipakai lagi (mode satu sesi) dan webhook susulan tidak mengisi arsip.
+        data: {
+          deletedAt: new Date(),
+          sessionName: `${row.sessionName}~${row.id}`,
+          lastStatus: 'STOPPED',
+          connectionLostAt: null,
+        },
+      }),
+    ]);
     await this.log('delete', user, row, meta, { withChats, chats: row._count.chats });
     return { ok: true };
   }
@@ -474,6 +528,7 @@ export class WhatsappSessionService {
   async adminList(actor: RequestUser): Promise<WhatsappAdminSessionDto[]> {
     this.assertSuperAdmin(actor);
     const rows = await this.prisma.wahaSession.findMany({
+      where: { deletedAt: null },
       orderBy: { createdAt: 'asc' },
       include: {
         user: {
@@ -516,7 +571,9 @@ export class WhatsappSessionService {
 
   private async adminTarget(actor: RequestUser, sessionId: string) {
     this.assertSuperAdmin(actor);
-    const row = await this.prisma.wahaSession.findUnique({ where: { id: sessionId } });
+    const row = await this.prisma.wahaSession.findFirst({
+      where: { id: sessionId, deletedAt: null },
+    });
     if (!row) throw new NotFoundException('Sesi tidak ditemukan.');
     return row;
   }

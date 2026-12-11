@@ -182,10 +182,15 @@ describe('WhatsApp (WAHA)', () => {
   async function hook(
     event: string,
     payload: object,
-    opts: { key?: string; secretFor?: string; tamper?: boolean } = {},
+    opts: { key?: string; secretFor?: string; tamper?: boolean; me?: string } = {},
   ) {
     const key = opts.key ?? sessionName;
-    const body = JSON.stringify({ event, session: key, payload });
+    const body = JSON.stringify({
+      event,
+      session: key,
+      payload,
+      ...(opts.me ? { me: { id: opts.me } } : {}),
+    });
     const sig = createHmac('sha512', deriveWebhookSecret(MASTER, opts.secretFor ?? key))
       .update(body)
       .digest('hex');
@@ -474,6 +479,108 @@ describe('WhatsApp (WAHA)', () => {
       expect(ok.duplicateBlockedAt).toBeNull();
     });
 
+    it('mencatat nomor staf dan mengunci slot yang berisi chat ke nomor itu', async () => {
+      const n = await linkOperator('CS 1');
+      const row = () => prisma.wahaSession.findUniqueOrThrow({ where: { id: n.id } });
+      const scan = async (meId: string) => {
+        waha.sessions.set(n.name, { ...waha.sessions.get(n.name)!, status: 'WORKING', meId });
+        await hook('session.status', { status: 'WORKING' }, { key: n.name });
+      };
+      await hook('session.status', { status: 'WORKING' }, { key: n.name });
+      expect((await row()).ownPhone).toBe('628111222333');
+
+      // Belum ada chat: boleh ganti nomor.
+      await scan('628999000111@c.us');
+      expect((await row()).ownPhone).toBe('628999000111');
+      await hook('message', inbound('K1', 'halo'), { key: n.name });
+      // Pesan milik nomor lain tidak masuk, walau pemutusannya belum sempat jalan.
+      const stray = await hook('message', inbound('K2', 'nyasar'), {
+        key: n.name,
+        me: '628555000222@c.us',
+      });
+      expect(stray.body).toMatchObject({ status: 'ignored', reason: 'number_mismatch' });
+      expect(await prisma.whatsappMessage.count()).toBe(1);
+
+      await scan('628555000222@c.us');
+      expect(waha.sessions.get(n.name)).toMatchObject({ status: 'STOPPED', meId: null });
+      expect(await row()).toMatchObject({ ownPhone: '628999000111', duplicateBlockedAt: null });
+      expect((await row()).numberMismatchAt).not.toBeNull();
+      const list = await operator.agent.get('/api/whatsapp/sessions').expect(200);
+      expect(list.body[0].lockedNumber).toContain('111');
+
+      await scan('628999000111@c.us');
+      expect(waha.sessions.get(n.name)?.status).toBe('WORKING');
+      expect((await row()).numberMismatchAt).toBeNull();
+    });
+
+    it('penanda tetap terpasang saat pemutusan dipicu oleh daftar nomor, bukan webhook', async () => {
+      await linkOperator('CS 1');
+      const dup = await linkOperator('CS 2');
+      const list = await operator.agent.get('/api/whatsapp/sessions').expect(200);
+      expect(list.body[1]).toMatchObject({ status: 'STOPPED', duplicateBlocked: true });
+      expect(
+        (await prisma.wahaSession.findUniqueOrThrow({ where: { id: dup.id } })).duplicateBlockedAt,
+      ).not.toBeNull();
+    });
+
+    it('menandai nomor yang sudah pernah dihubungi staf mana pun, tanpa melarang dan tanpa menyebut nama', async () => {
+      const admin = await loginAs(app, 'ADMIN');
+      const a = await linkOperator('CS A');
+      const b = await addNumber('CS B', admin);
+      waha.link(b.name);
+      const adminId = (await prisma.wahaSession.findUniqueOrThrow({ where: { id: b.id } })).userId;
+      const phone = CUSTOMER.split('@')[0]!;
+      const seed = async (
+        sessionId: string,
+        ownerId: string,
+        chatId: string,
+        ...msgs: string[]
+      ) => {
+        const chat = await prisma.whatsappChat.create({
+          data: { sessionId, ownerId, chatId, contactPhone: chatId.split('@')[0]! },
+        });
+        for (const [i, status] of msgs.entries())
+          await prisma.whatsappMessage.create({
+            data: {
+              chatId: chat.id,
+              direction: status === 'IN' ? 'INBOUND' : 'OUTBOUND',
+              status: status === 'IN' ? 'RECEIVED' : (status as 'SENT' | 'FAILED'),
+              body: 'x',
+              externalId: `${chatId}-${i}`,
+              sentAt: new Date(Date.now() - 3600_000),
+            },
+          });
+      };
+      await seed(a.id, operatorId, CUSTOMER, 'SENT'); // dihubungi operator
+      await seed(b.id, adminId, '6281200000001@c.us', 'IN'); // hanya pelanggan yang menulis
+      await seed(b.id, adminId, '6281200000002@c.us', 'FAILED'); // kiriman gagal
+      const ask = (who: Session, phones: string[]) =>
+        post(who, '/contact-history', { phones }).expect(200);
+      const all = ['0812-3456-7890', '6281200000001', '6281200000002', '6281299999999'];
+
+      // Staf lain diberi tahu bahwa nomor itu pernah dihubungi; yang tidak pernah dikirimi tidak ditandai.
+      const forAdmin = await ask(admin, all);
+      expect(forAdmin.body.items).toEqual([
+        { phone, others: 1, byMe: false, lastAt: expect.any(String) },
+      ]);
+      expect(JSON.stringify(forAdmin.body)).not.toMatch(/operator|name|email/i);
+      expect((await ask(operator, all)).body.items[0]).toMatchObject({ others: 0, byMe: true });
+
+      // Staf kedua tetap boleh memulai chat ke nomor itu; tidak ada larangan.
+      await post(admin, `/sessions/${b.id}/chats`, { phone }).expect(200);
+      expect((await ask(admin, all)).body.items[0]).toMatchObject({ others: 1, byMe: false });
+
+      // Chat dari nomor yang sudah dihapus dari tampilan tetap dihitung.
+      await post(operator, `/sessions/${a.id}/logout`).expect(200);
+      await operator.agent
+        .delete(`/api/whatsapp/sessions/${a.id}?withChats=true`)
+        .set('x-csrf-token', operator.csrf)
+        .expect(200);
+      expect((await ask(admin, all)).body.items[0]).toMatchObject({ phone, others: 1 });
+
+      await post(admin, '/contact-history', { phones: [] }).expect(400);
+    });
+
     it('mengganti nama nomor', async () => {
       const n = await addNumber('CS 1');
       const res = await operator.agent
@@ -502,14 +609,16 @@ describe('WhatsApp (WAHA)', () => {
       const empty = await addNumber('Kosong');
       await del(empty.id).expect(200);
       expect(waha.deleted).toEqual([empty.name]);
-      expect(await prisma.wahaSession.findUnique({ where: { id: empty.id } })).toBeNull();
+      expect(
+        (await prisma.wahaSession.findUniqueOrThrow({ where: { id: empty.id } })).deletedAt,
+      ).not.toBeNull();
       // Nomor yang punya chat tetap utuh beserta isinya.
       expect(await prisma.whatsappMessage.count()).toBe(1);
       // Slot yang dibebaskan bisa dipakai lagi.
       await post(operator, '/sessions', { label: 'Pengganti' }).expect(200);
     });
 
-    it('menghapus nomor beserta chatnya hanya bila diminta, dan tidak saat tersambung', async () => {
+    it('menyembunyikan nomor beserta chatnya tanpa menghapus datanya, dan tidak saat tersambung', async () => {
       const del = (id: string, query = '?withChats=true') =>
         operator.agent
           .delete(`/api/whatsapp/sessions/${id}${query}`)
@@ -525,9 +634,22 @@ describe('WhatsApp (WAHA)', () => {
 
       await del(n.id).expect(200);
       expect(waha.deleted).toEqual([n.name]);
-      expect(await prisma.wahaSession.findUnique({ where: { id: n.id } })).toBeNull();
-      expect(await prisma.whatsappChat.count()).toBe(0);
-      expect(await prisma.whatsappMessage.count()).toBe(0);
+      // Data tetap ada untuk CRM; hanya ditandai terhapus.
+      const kept = await prisma.wahaSession.findUniqueOrThrow({ where: { id: n.id } });
+      expect(kept.deletedAt).not.toBeNull();
+      expect(await prisma.whatsappChat.count()).toBe(1);
+      expect(await prisma.whatsappMessage.count()).toBe(1);
+
+      // Tetapi tidak tampil atau terjangkau lagi dari aplikasi.
+      const chat = await prisma.whatsappChat.findFirstOrThrow();
+      expect((await operator.agent.get('/api/whatsapp/sessions').expect(200)).body).toEqual([]);
+      const chats = await operator.agent.get('/api/whatsapp/chats').expect(200);
+      expect(chats.body).toMatchObject({ items: [], total: 0, unreadTotal: 0 });
+      await operator.agent.get(`/api/whatsapp/chats/${chat.id}`).expect(404);
+      await del(n.id).expect(404);
+      // Webhook susulan dari sesi lama tidak menambah isi arsip.
+      await hook('message', inbound('W2', 'susulan'), { key: n.name });
+      expect(await prisma.whatsappMessage.count()).toBe(1);
     });
 
     it('spanduk terputus menyebut nomor yang terputus saja', async () => {

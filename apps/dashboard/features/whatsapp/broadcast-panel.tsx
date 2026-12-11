@@ -69,11 +69,13 @@ import {
   useBroadcastAction,
   useBroadcastDetail,
   useBroadcasts,
+  useContactHistory,
   useContacts,
   useCreateBroadcast,
   useSessions,
   useWhatsappConfig,
 } from './api';
+import { ContactedMark, ContactedNotice } from './contacted';
 import { useTemplates } from '@/features/outbound/api';
 import { ATTACHMENT_ACCEPT, formatSize, prepareAttachment } from './attachment-file';
 
@@ -148,6 +150,7 @@ function ContactPicker({
   const [q, setQ] = useState('');
   const search = useDebounce(q.trim(), 300);
   const contacts = useContacts(sessionId, search, true, true);
+  const history = useContactHistory(contacts.data?.items.map((c) => c.phone) ?? []);
   if (contacts.isLoading) return <Skeleton className="h-24 w-full" />;
   if (!contacts.data?.available) return null;
   const chosen = Object.values(picked);
@@ -190,6 +193,7 @@ function ContactPicker({
                 onChange={() => onToggle(c)}
               />
               <span className="min-w-0 flex-1 truncate">{c.name}</span>
+              <ContactedMark hit={history.data?.get(c.phone)} />
               <span className="shrink-0 text-xs text-muted-foreground">+{c.phone}</span>
             </label>
           </li>
@@ -776,6 +780,7 @@ function NewBroadcastDialog({ open, onClose }: { open: boolean; onClose: () => v
             {unique > 0 && (
               <NumberCheck sessionId={active} phones={phones} onRemove={removeNumbers} />
             )}
+            {unique > 0 && <ContactedNotice phones={phones} />}
             {unique > 0 && cfg && (
               <p className="rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
                 Perkiraan selesai ±{minutes} menit (jeda {cfg.minDelaySeconds} sampai{' '}

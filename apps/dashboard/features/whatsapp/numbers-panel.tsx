@@ -294,8 +294,16 @@ function NumberCard({
           {s.duplicateBlocked && !linked && (
             <p className="rounded-md border border-warning/50 bg-warning/10 p-3 text-sm">
               Nomor ini diputus otomatis karena nomor WhatsApp yang sama sudah tertaut di slot atau
-              akun lain. Satu nomor hanya boleh tertaut di satu tempat. Pindai dengan nomor yang
-              berbeda, atau putuskan nomor itu dari slot lainnya lebih dulu.
+              akun lain. Satu nomor hanya boleh tertaut di satu tempat.{' '}
+              {s.chatCount > 0
+                ? 'Putuskan nomor itu dari slot lainnya lebih dulu.'
+                : 'Pindai dengan nomor yang berbeda, atau putuskan nomor itu dari slot lainnya lebih dulu.'}
+            </p>
+          )}
+          {s.lockedNumber && !linked && (
+            <p className="rounded-md border border-warning/50 bg-warning/10 p-3 text-sm">
+              Nomor tadi diputus otomatis karena slot ini berisi chat dari {s.lockedNumber}. Pindai
+              dengan nomor itu, atau tambah nomor baru untuk nomor yang berbeda.
             </p>
           )}
           {stuckLinked && (
@@ -419,8 +427,8 @@ function NumberCard({
         open={confirm === 'wipe'}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={`Hapus nomor "${s.label}" beserta ${s.chatCount} chatnya?`}
-        description="Nomor dihapus dari SMGE dan WAHA, termasuk semua chat, pesan, lampiran, dan kirim terjadwal dari nomor ini. Tidak bisa dibatalkan. Nomor yang pernah menolak dihubungi tetap tercatat di daftar larangan."
-        confirmLabel="Hapus semuanya"
+        description="Nomor, chat, dan kirim terjadwalnya hilang dari tampilan dan tidak bisa dimunculkan lagi dari sini. Kirim terjadwal yang belum selesai dibatalkan. Data chat tetap tersimpan di server sebagai arsip CRM."
+        confirmLabel="Hapus dari tampilan"
         destructive
         onConfirm={() => remove.mutateAsync({ id: s.id, withChats: true })}
       />

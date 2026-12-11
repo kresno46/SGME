@@ -59,11 +59,23 @@ contoh. Daftar lengkap variabel (batas kirim, jeda, batas sesi) ada di `.env.exa
    Pelanggan yang sama yang menulis ke dua nomor menjadi dua chat terpisah.
 3. Di tiap kartu nomor: **Hentikan sesi**, **Putuskan nomor**, **Atur ulang sesi** (hanya untuk sesi macet; ditolak bila
    nomor masih tersambung; tombol **Putuskan nomor** juga muncul untuk sesi mati yang nomornya masih tertaut di WAHA), ganti nama, dan **Hapus nomor**. Hapus hanya bila nomor belum tersambung **dan tidak punya
-   chat**, jadi riwayat chat tidak pernah terhapus diam-diam. Nomor yang punya chat memakai **Hapus nomor dan chat**
-   (konfirmasi eksplisit, `DELETE /whatsapp/sessions/:id?withChats=true`): chat, pesan, lampiran, dan kirim terjadwal
-   nomor itu ikut terhapus, sedangkan daftar larangan kontak tetap. Tetap ditolak bila nomor masih tersambung.
+   chat**. Nomor yang punya chat memakai **Hapus nomor dan chat**
+   (konfirmasi eksplisit, `DELETE /whatsapp/sessions/:id?withChats=true`). Tetap ditolak bila nomor masih tersambung.
+   **Penghapusan hanya menyembunyikan**: baris `waha_sessions` ditandai `deleted_at`, sedangkan chat, pesan, media, dan
+   riwayat kirim terjadwalnya tetap di database untuk CRM. Kirim terjadwal yang belum selesai dibatalkan (isi berkas
+   lampirannya dibuang, seperti pembatalan biasa). Sesi di WAHA dihapus. Query CRM yang membaca tabel ini perlu
+   memutuskan sendiri apakah menyertakan baris `deleted_at`. Belum ada jalur untuk memulihkan atau memusnahkan arsip.
 4. **Chat baru** (ikon di samping kolom pencarian): ketik nama kontak atau nomor lengkap (0812…, +62812…, dan 62812…
    sama saja), lalu pilih. Lihat bagian _Memulai chat duluan_ di bawah.
+   **Nomor staf dicatat** di `waha_sessions.own_phone` begitu tersambung dan tetap ada setelah diputus atau dihapus,
+   supaya CRM tahu tiap chat lewat nomor mana. Slot yang sudah berisi chat **terkunci ke nomor itu**: dipindai dengan
+   nomor lain akan diputus otomatis dan diberi peringatan, dan pesannya tidak dimasukkan. Slot tanpa chat boleh ganti
+   nomor. Slot yang sudah terputus sebelum kolom ini ada tidak diketahui nomornya.
+   **Nomor yang sudah pernah dihubungi** diberi tanda "Pernah dihubungi" di dialog Chat baru, pemilih kontak, dan daftar
+   penerima kirim terjadwal (`POST /whatsapp/contact-history`). Tidak ada larangan: satu nomor boleh dihubungi staf mana
+   pun (keputusan klien). Yang dihitung hanya pesan keluar yang tidak gagal, dari SMGE maupun dari ponsel, termasuk chat dari
+   nomor yang sudah dihapus dari tampilan. Staf lain hanya muncul sebagai jumlah dan waktu terakhir, tanpa nama dan isi pesan.
+   Daftar larangan kontak tetap berlaku untuk semua staf.
 5. Super Admin melihat tab **Semua nomor** (nama nomor, pemilik, status, bisa menghentikan/memutus per nomor) dan chat
    semua user. Super Admin tidak dapat mengelola atau membalas di nomor milik orang lain.
 

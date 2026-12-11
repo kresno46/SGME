@@ -52,7 +52,7 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.addCookies([{ name: 'smge_rt', value: 'mock', url: baseURL }]);
 
-    const calls = { import: 0, attach: 0, check: [], create: [], lastUpload: null };
+    const calls = { import: 0, attach: 0, check: [], history: [], create: [], lastUpload: null };
     let optOutRemoved = null;
     let role = 'MARKETING_OPERATOR';
     let sessionStatus = 'WORKING';
@@ -161,6 +161,24 @@ async function main() {
           },
         });
       }
+      if (path === '/whatsapp/contact-history') {
+        const { phones } = request.postDataJSON();
+        calls.history.push(phones);
+        return route.fulfill({
+          json: {
+            items: phones.includes('6281333333333')
+              ? [
+                  {
+                    phone: '6281333333333',
+                    others: 2,
+                    byMe: false,
+                    lastAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
+                  },
+                ]
+              : [],
+          },
+        });
+      }
       if (path === '/whatsapp/sessions/sess-1/check-numbers') {
         const { phones } = request.postDataJSON();
         calls.check.push(phones);
@@ -244,6 +262,11 @@ async function main() {
       'Budi S.Kom, 0811 1111 1111\nSiti, 081222222222\n081333333333',
     );
     await dialog.getByText('3 penerima unik (maks. 50)').waitFor();
+    // Nomor yang sudah pernah dihubungi staf lain hanya diberi tanda; pengiriman tidak dihalangi.
+    await dialog.getByText('1 dari 3 nomor sudah pernah dihubungi (1 oleh staf lain)').waitFor();
+    await dialog.getByText('Lihat nomornya').click();
+    await dialog.getByText(/\+6281333333333 · Pernah dihubungi 2 staf lain/).waitFor();
+    assert.ok(calls.history.some((p) => p.includes('6281333333333')));
 
     // 2. Import kedua menambah, tidak menimpa, dan duplikat dihitung sekali.
     await fileInput.setInputFiles({

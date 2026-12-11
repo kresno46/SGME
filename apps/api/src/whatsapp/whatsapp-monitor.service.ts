@@ -20,7 +20,7 @@ export class WhatsappMonitorService {
 
   async run() {
     if (!this.gateway) return { sessions: 0, stuck: 0, abandoned: 0 };
-    const rows = await this.prisma.wahaSession.findMany();
+    const rows = await this.prisma.wahaSession.findMany({ where: { deletedAt: null } });
     let checked = 0;
     if (rows.length) {
       try {
@@ -33,7 +33,7 @@ export class WhatsappMonitorService {
           );
           checked++;
         }
-        await this.sessions.disconnectDuplicates(bulk);
+        await this.sessions.enforceNumbers(bulk);
       } catch (e) {
         // WAHA mati bukan berarti nomor terputus: status tidak diketahui, jadi tidak dicatat.
         if (!(e instanceof WahaError)) throw e;

@@ -164,7 +164,7 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
     this.assertEnabled();
     const e = env();
     const session = await this.prisma.wahaSession.findFirst({
-      where: { id: input.sessionId, userId: user.id },
+      where: { id: input.sessionId, userId: user.id, deletedAt: null },
     });
     if (!session) throw new NotFoundException('Nomor WhatsApp tidak ditemukan.');
     if (session.lastStatus !== 'WORKING')
@@ -246,7 +246,7 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
 
   async list(user: RequestUser): Promise<WhatsappBroadcastDto[]> {
     const rows = await this.prisma.whatsappBroadcast.findMany({
-      where: { ownerId: user.id },
+      where: { ownerId: user.id, session: { deletedAt: null } },
       orderBy: { createdAt: 'desc' },
       take: 50,
       include: { session: { select: { label: true } }, attachment: ATTACHMENT_META },
@@ -257,7 +257,7 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
 
   async detail(user: RequestUser, id: string): Promise<WhatsappBroadcastDetailDto> {
     const b = await this.prisma.whatsappBroadcast.findFirst({
-      where: { id, ownerId: user.id },
+      where: { id, ownerId: user.id, session: { deletedAt: null } },
       include: {
         session: { select: { label: true } },
         attachment: ATTACHMENT_META,
@@ -308,7 +308,9 @@ export class WhatsappBroadcastService implements OnApplicationBootstrap, OnModul
   }
 
   private async own(user: RequestUser, id: string) {
-    const b = await this.prisma.whatsappBroadcast.findFirst({ where: { id, ownerId: user.id } });
+    const b = await this.prisma.whatsappBroadcast.findFirst({
+      where: { id, ownerId: user.id, session: { deletedAt: null } },
+    });
     if (!b) throw new NotFoundException('Pengiriman tidak ditemukan.');
     return b;
   }

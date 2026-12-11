@@ -17,7 +17,14 @@ import {
 } from '@/components/ui/overlays';
 import { Input, Label, Skeleton } from '@/components/ui/primitives';
 import { useDebounce } from '@/hooks/use-debounce';
-import { useContacts, useSessions, useStartChat, useWhatsappConfig } from './api';
+import {
+  useContactHistory,
+  useContacts,
+  useSessions,
+  useStartChat,
+  useWhatsappConfig,
+} from './api';
+import { ContactedMark, contactedText } from './contacted';
 
 /** Berbentuk nomor telepon (angka, spasi, +, tanda hubung) dan cukup panjang. */
 const looksLikePhone = (v: string) =>
@@ -62,6 +69,13 @@ export function NewChatDialog({
     );
   };
   const typedPhone = looksLikePhone(query);
+  const typedDigits = typedPhone ? normalizePhone(query) : null;
+  const history = useContactHistory(
+    open
+      ? [...(contacts.data?.items.map((c) => c.phone) ?? []), ...(typedDigits ? [typedDigits] : [])]
+      : [],
+  ).data;
+  const typedHit = typedDigits ? history?.get(typedDigits) : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !start.isPending && onClose()}>
@@ -132,6 +146,9 @@ export function NewChatDialog({
                       <span className="block text-xs text-muted-foreground">
                         Nomor dicek dulu apakah terdaftar di WhatsApp
                       </span>
+                      {typedHit && (
+                        <span className="block text-xs font-medium">{contactedText(typedHit)}</span>
+                      )}
                     </span>
                   </button>
                 </li>
@@ -156,7 +173,10 @@ export function NewChatDialog({
                       </span>
                       <span className="min-w-0">
                         <span className="block truncate font-medium">{c.name}</span>
-                        <span className="block text-xs text-muted-foreground">+{c.phone}</span>
+                        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                          +{c.phone}
+                          <ContactedMark hit={history?.get(c.phone)} />
+                        </span>
                       </span>
                     </button>
                   </li>

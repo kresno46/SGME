@@ -39,6 +39,10 @@ const OPT_OUT_MAX_AGE_MS = 24 * 3600_000;
 const envelope = z.object({
   event: z.string().min(1).max(100),
   session: z.string().min(1).max(255),
+  me: z
+    .object({ id: z.string().max(255) })
+    .nullish()
+    .catch(null),
   payload: z.unknown().optional(),
 });
 
@@ -195,6 +199,9 @@ export class WhatsappIngestService {
       switch (parsed.event) {
         case 'message':
         case 'message.any':
+          // Nomor lain di slot yang sudah berisi chat: jangan dicampur, walau pemutusannya belum sempat jalan.
+          if (parsed.me && !(await this.sessions.acceptsNumber(row, parsed.me.id)))
+            return this.ignored('number_mismatch');
           return await this.message(row, parsed.payload);
         case 'message.ack':
           return await this.ack(row.id, parsed.payload);
@@ -202,13 +209,11 @@ export class WhatsappIngestService {
           const p = statusPayload.safeParse(parsed.payload);
           if (!p.success) return this.ignored('payload_invalid');
           await this.sessions.recordStatus(row, p.data.status, false);
-          // Nomor yang sama di dua slot langsung diputus begitu tersambung, bukan menunggu pemantau berkala.
+          // Nomor ganda atau salah slot langsung diputus begitu tersambung, bukan menunggu pemantau berkala.
           if (p.data.status === 'WORKING')
             await this.sessions
-              .disconnectDuplicates()
-              .catch((e) =>
-                this.logger.warn(`Pemeriksaan nomor ganda gagal: ${(e as Error).name}`),
-              );
+              .enforceNumbers()
+              .catch((e) => this.logger.warn(`Pemeriksaan nomor gagal: ${(e as Error).name}`));
           return { ok: true, status: 'updated' };
         }
         default:

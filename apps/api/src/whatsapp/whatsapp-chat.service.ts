@@ -29,6 +29,7 @@ import type {
   WhatsappChatListDto,
   WhatsappContactsDto,
   WhatsappMessageDto,
+  WhatsappContactHistoryDto,
   WhatsappNumberCheckDto,
   WhatsappSendResultDto,
   WhatsappThreadDto,
@@ -104,7 +105,7 @@ export class WhatsappChatService {
   /** Chat yang boleh dilihat user: miliknya sendiri; Super Admin melihat semuanya. */
   private async find(id: string) {
     const chat = await this.prisma.whatsappChat.findFirst({
-      where: { id, ...ownerScope() },
+      where: { id, ...ownerScope(), session: { deletedAt: null } },
       include: {
         owner: { select: USER_REF_SELECT },
         session: { select: { id: true, label: true, userId: true, sessionName: true } },
@@ -118,6 +119,7 @@ export class WhatsappChatService {
     const digits = q.search?.replace(/\D/g, '');
     const where: Prisma.WhatsappChatWhereInput = {
       ...ownerScope(),
+      session: { deletedAt: null },
       ...(q.sessionId ? { sessionId: q.sessionId } : {}),
       ...(q.unreadOnly ? { unreadCount: { gt: 0 } } : {}),
       ...(q.search
@@ -139,7 +141,10 @@ export class WhatsappChatService {
         take: q.pageSize,
       }),
       this.prisma.whatsappChat.count({ where }),
-      this.prisma.whatsappChat.aggregate({ where: ownerScope(), _sum: { unreadCount: true } }),
+      this.prisma.whatsappChat.aggregate({
+        where: { ...ownerScope(), session: { deletedAt: null } },
+        _sum: { unreadCount: true },
+      }),
     ]);
     return {
       ...paginate(
@@ -200,7 +205,7 @@ export class WhatsappChatService {
   /** Isi gambar atau stiker sebuah pesan; hanya untuk yang boleh melihat chatnya (cakupan yang sama dengan chat). */
   async media(messageId: string) {
     const row = await this.prisma.whatsappMessageMedia.findFirst({
-      where: { messageId, message: { chat: ownerScope() } },
+      where: { messageId, message: { chat: { ...ownerScope(), session: { deletedAt: null } } } },
       select: { mimetype: true, data: true },
     });
     if (!row) throw new NotFoundException('Media tidak ditemukan');
@@ -219,7 +224,7 @@ export class WhatsappChatService {
     const gw = this.gateway;
     if (!gw) throw new ServiceUnavailableException('WhatsApp belum diaktifkan di server ini.');
     const session = await this.prisma.wahaSession.findFirst({
-      where: { id: sessionId, userId: user.id },
+      where: { id: sessionId, userId: user.id, deletedAt: null },
     });
     if (!session) throw new NotFoundException('Nomor WhatsApp tidak ditemukan.');
     const live = await gw.getSession(session.sessionName).catch((e: unknown) => {
@@ -301,6 +306,54 @@ export class WhatsappChatService {
       meta,
     });
     return toCsv(['Nama', 'Nomor'], rows);
+  }
+
+  /**
+   * Nomor mana yang sudah pernah dikirimi pesan (tidak termasuk yang gagal terkirim), oleh siapa pun. Sengaja tidak
+   * dibatasi `ownerScope()`: staf boleh tahu bahwa nomor itu pernah dihubungi, tetapi hanya jumlah staf dan waktunya,
+   * tanpa nama dan isi pesan. Chat dari nomor yang sudah dihapus dari tampilan tetap dihitung.
+   */
+  async contactHistory(user: RequestUser, phones: string[]): Promise<WhatsappContactHistoryDto> {
+    const wanted = [
+      ...new Set(phones.map((p) => normalizePhone(p)).filter((p): p is string => !!p)),
+    ];
+    if (!wanted.length) return { items: [] };
+    const chats = await this.prisma.whatsappChat.findMany({
+      where: {
+        OR: [{ contactPhone: { in: wanted } }, { chatId: { in: wanted.map((p) => `${p}@c.us`) } }],
+        messages: { some: { direction: 'OUTBOUND', status: { not: 'FAILED' } } },
+      },
+      select: { id: true, contactPhone: true, chatId: true, ownerId: true },
+    });
+    if (!chats.length) return { items: [] };
+    const last = await this.prisma.whatsappMessage.groupBy({
+      by: ['chatId'],
+      where: {
+        chatId: { in: chats.map((c) => c.id) },
+        direction: 'OUTBOUND',
+        status: { not: 'FAILED' },
+      },
+      _max: { sentAt: true },
+    });
+    const lastByChat = new Map(last.map((l) => [l.chatId, l._max.sentAt]));
+    const out = new Map<string, { owners: Set<string>; lastAt: Date }>();
+    for (const c of chats) {
+      const phone = c.contactPhone ?? c.chatId.split('@')[0]!;
+      const at = lastByChat.get(c.id);
+      if (!at) continue;
+      const cur = out.get(phone) ?? { owners: new Set<string>(), lastAt: at };
+      cur.owners.add(c.ownerId);
+      if (at > cur.lastAt) cur.lastAt = at;
+      out.set(phone, cur);
+    }
+    return {
+      items: [...out].map(([phone, v]) => ({
+        phone,
+        others: [...v.owners].filter((o) => o !== user.id).length,
+        byMe: v.owners.has(user.id),
+        lastAt: v.lastAt.toISOString(),
+      })),
+    };
   }
 
   /** Jeda antar pengecekan; terpisah supaya tes tidak menunggu. */

@@ -25,6 +25,7 @@ import {
   whatsappBroadcastSchema,
   whatsappChatsQuerySchema,
   whatsappCheckNumbersSchema,
+  whatsappContactHistorySchema,
   whatsappContactsQuerySchema,
   whatsappNumberSchema,
   whatsappOptOutRemoveSchema,
@@ -34,6 +35,7 @@ import {
   type WhatsappBroadcastInput,
   type WhatsappChatsQuery,
   type WhatsappCheckNumbersInput,
+  type WhatsappContactHistoryInput,
   type WhatsappNumberInput,
   type WhatsappOptOutRemoveInput,
   type WhatsappSendInput,
@@ -338,6 +340,16 @@ export class WhatsappController {
     res.setHeader('Content-Disposition', `attachment; filename="kontak-whatsapp-${stamp}.csv"`);
     res.setHeader('Cache-Control', 'no-store');
     return res.send(csv);
+  }
+
+  @Post('contact-history')
+  @HttpCode(200)
+  @RequirePermissions(USE)
+  contactHistory(
+    @CurrentUser() user: RequestUser,
+    @Body(new ZodValidationPipe(whatsappContactHistorySchema)) body: WhatsappContactHistoryInput,
+  ) {
+    return this.chats.contactHistory(user, body.phones);
   }
 
   @Post('sessions/:id/check-numbers')

@@ -866,6 +866,12 @@ model WahaSession {
   connectionLostAt DateTime? @map("connection_lost_at")
   /// Terisi saat nomor ini diputus otomatis karena nomor WhatsApp yang sama sudah tertaut di slot lain; hilang begitu tersambung lagi
   duplicateBlockedAt DateTime? @map("duplicate_blocked_at")
+  /// Digit nomor WhatsApp staf yang tertaut (62…). Tetap ada setelah diputus/dihapus; slot yang berisi chat terkunci ke nomor ini
+  ownPhone String? @map("own_phone")
+  /// Terisi saat slot yang berisi chat dipindai dengan nomor lain lalu diputus otomatis; hilang begitu tersambung lagi
+  numberMismatchAt DateTime? @map("number_mismatch_at")
+  /// Dihapus oleh pemiliknya: disembunyikan dari aplikasi, tetapi chat, pesan, media, dan kirim terjadwalnya tetap disimpan (arsip CRM)
+  deletedAt DateTime? @map("deleted_at")
   /// Impor riwayat chat dari WAHA: kapan terakhir selesai, berapa kali sejak ditautkan, dan hasilnya
   historySyncedAt DateTime? @map("history_synced_at")
   /// Penanda "sedang berjalan" (lease); basi setelah 15 menit supaya proses mati tidak mengunci selamanya

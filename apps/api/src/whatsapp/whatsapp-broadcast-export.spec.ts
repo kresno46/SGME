@@ -86,7 +86,9 @@ describe('WhatsappBroadcastService.exportCsv', () => {
     const { svc, audit, prisma } = setup(false);
     await expect(svc.exportCsv(user, 'b1', meta)).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.whatsappBroadcast.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'b1', ownerId: 'u1' } }),
+      expect.objectContaining({
+        where: { id: 'b1', ownerId: 'u1', session: { deletedAt: null } },
+      }),
     );
     expect(audit.log).not.toHaveBeenCalled();
   });

@@ -820,6 +820,22 @@ export interface WhatsappContactsDto {
   items: Array<{ phone: string; name: string; saved: boolean }>;
 }
 
+/**
+ * Nomor yang sudah pernah dikirimi pesan dari SMGE atau dari ponsel staf mana pun. Hanya yang pernah dihubungi
+ * yang dikembalikan, tanpa nama stafnya. Ini penanda, bukan larangan: staf lain tetap boleh menghubungi.
+ */
+export interface WhatsappContactHistoryDto {
+  items: Array<{
+    phone: string;
+    /** Jumlah staf lain (selain pemanggil) yang pernah mengirim pesan ke nomor ini */
+    others: number;
+    /** Pemanggil sendiri pernah mengirim pesan ke nomor ini */
+    byMe: boolean;
+    /** Pesan keluar terakhir dari siapa pun */
+    lastAt: string;
+  }>;
+}
+
 /** Hasil cek apakah nomor terdaftar di WhatsApp; `unchecked` = pengecekan berhenti sebelum sampai nomor ini. */
 export interface WhatsappNumberCheckDto {
   results: Array<{ phone: string; status: 'registered' | 'not_registered' | 'unchecked' }>;
@@ -851,6 +867,8 @@ export interface WhatsappSessionDto {
   connectionLost: boolean;
   /** Diputus otomatis karena nomor WhatsApp yang sama sudah tertaut di akun/slot lain */
   duplicateBlocked: boolean;
+  /** Terisi (tersamar) bila diputus karena slot berisi chat dari nomor ini tetapi dipindai nomor lain */
+  lockedNumber: string | null;
   /** Pemakaian hari ini (hari WIB); batasnya ada di WhatsappConfigDto */
   usage: { newChats: number; scheduled: number };
 }
