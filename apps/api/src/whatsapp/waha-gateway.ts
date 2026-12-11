@@ -107,7 +107,9 @@ async function readCapped(res: Response, max: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-const FILE_PATH = /^\/api\/files\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,200})$/;
+// Nama berkas WAHA = `<id pesan>.<ext>` dan id pesan memuat JID (`false_6281234567890@c.us_3EB0….jpeg`), jadi `@`
+// (atau `%40`) harus lolos. Tetap satu segmen: tanpa `/`, `%2F`, dan tidak diawali titik.
+const FILE_PATH = /^\/api\/files\/([A-Za-z0-9._-]{1,100})\/((?!\.)(?:[A-Za-z0-9._@-]|%40){1,300})$/;
 
 /** Path file media WAHA dari `media.url`, hanya bila milik sesi ini; selain itu null (host dan query dibuang). */
 export function wahaFilePath(url: string, session: string): string | null {

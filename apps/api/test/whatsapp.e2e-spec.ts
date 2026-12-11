@@ -9,6 +9,7 @@ import {
   type WahaContact,
   type WahaGateway,
   type WahaSessionInfo,
+  wahaFilePath,
 } from '../src/whatsapp/waha-gateway';
 import { BROADCAST_ASK_CONTINUE } from '@smge/shared';
 import { WhatsappBroadcastService } from '../src/whatsapp/whatsapp-broadcast.service';
@@ -103,8 +104,9 @@ class FakeWaha implements WahaGateway {
     this.sent.push({ session, chatId, text });
     return `3EB0FAKE${++this.seq}`;
   }
-  async downloadMedia(_session: string, url: string, maxBytes: number) {
+  async downloadMedia(session: string, url: string, maxBytes: number) {
     this.downloads.push(url);
+    if (!wahaFilePath(url, session)) return null;
     if (this.mediaFails) throw new WahaError('unreachable');
     const bytes = this.files.get(url);
     return bytes && bytes.length <= maxBytes ? bytes : null;
@@ -850,10 +852,18 @@ describe('WhatsApp (WAHA)', () => {
             hasMedia: true,
             media: { mimetype, url: url(file), filename },
           });
-        waha.files.set(url('P1.pdf'), PDF);
+        waha.files.set(url('false_6281234567890@c.us_3EB0P1.pdf'), PDF);
         waha.files.set(url('P2.pptx'), PPTX);
         waha.files.set(url('P3.ogg'), OGG);
-        await hook('message', doc('P1', 'P1.pdf', 'application/pdf', 'Laporan Q3 (final).pdf'));
+        await hook(
+          'message',
+          doc(
+            'P1',
+            'false_6281234567890@c.us_3EB0P1.pdf',
+            'application/pdf',
+            'Laporan Q3 (final).pdf',
+          ),
+        );
         await hook(
           'message',
           doc('P2', 'P2.pptx', 'application/octet-stream', '../Perbandingan AI.pptx'),

@@ -146,11 +146,24 @@ describe('wahaFilePath', () => {
     );
   });
 
+  it('menerima nama berkas WAHA asli yang memuat JID (`@`)', () => {
+    for (const file of [
+      'false_6281234567890@c.us_3EB0AAAABBBBCCCCDDDD.jpeg',
+      'true_139062568587312@lid_3EB0AAAABBBBCCCCDDDD.oga',
+      'false_6281234567890%40c.us_3EB0AAAABBBBCCCCDDDD.pdf',
+    ])
+      expect(wahaFilePath(`http://localhost:3000/api/files/default/${file}`, 'default')).toBe(
+        `/api/files/default/${file}`,
+      );
+  });
+
   it.each([
     ['sesi lain', 'http://localhost:3000/api/files/lain/A.jpg'],
     ['path lain di WAHA', 'http://localhost:3000/api/sessions/default'],
     ['traversal', 'http://localhost:3000/api/files/default/..%2F..%2Fsecret'],
     ['subfolder', 'http://localhost:3000/api/files/default/a/b.jpg'],
+    ['subfolder ter-encode', 'http://localhost:3000/api/files/default/a%2Fb.jpg'],
+    ['diawali titik', 'http://localhost:3000/api/files/default/.env'],
     ['bukan URL', 'api/files/default/A.jpg'],
     ['kosong', ''],
   ])('menolak %s', (_n, url) => {
