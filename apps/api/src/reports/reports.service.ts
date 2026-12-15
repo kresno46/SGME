@@ -391,7 +391,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * Percakapan per (nomor staf, nomor pelanggan). Nomor yang dihapus dari tampilan tetap ikut, dan nomor yang
+   * Percakapan per (staf, nomor pelanggan). Nomor yang dihapus dari tampilan tetap ikut, dan nomor yang
    * ditautkan ulang tidak dihitung dobel (pesan yang sama dikenali dari ID WhatsApp-nya).
    */
   private async load(since: Date, to: Date): Promise<LoadedConversation[]> {
@@ -406,7 +406,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           ownerId: true,
           sessionId: true,
           owner: { select: { name: true } },
-          session: { select: { ownPhone: true, deletedAt: true } },
+          session: { select: { deletedAt: true } },
           insight: true,
           stageEvents: { select: { stage: true, at: true } },
         },
@@ -443,7 +443,8 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     const groups = new Map<string, typeof chats>();
     for (const c of chats) {
       if (!firstAt.has(c.id)) continue;
-      const key = `${c.session.ownPhone ?? c.sessionId}:${c.contactPhone ?? c.chatId}`;
+      // Kunci memakai staf, bukan nomor staf: sesi lama dari sebelum nomor dicatat tidak punya nomor sama sekali.
+      const key = `${c.ownerId}:${c.contactPhone ?? c.chatId}`;
       groups.set(key, [...(groups.get(key) ?? []), c]);
     }
 

@@ -101,7 +101,8 @@ describe('Laporan untuk atasan (integration)', () => {
   /** Budi: tanya lalu dibalas 10 menit. Sari: belum dibalas. Tono: hanya dikirimi. Plus salinan Budi di slot lama. */
   async function seed() {
     const live = await session('s1');
-    const old = await session('s0~lama', { deletedAt: at('2026-11-01T00:00:00') });
+    // Sesi lama dari sebelum nomor staf dicatat: tanpa nomor, tetapi pesannya sama dengan sesi baru.
+    const old = await session('s0~lama', { deletedAt: at('2026-11-01T00:00:00'), ownPhone: null });
     const budi: Msg[] = [
       ['INBOUND', '2026-11-03T09:00:00', 'Halo, saya Budi. Nomor saya 0812 3456 7890', 'B1'],
       ['OUTBOUND', '2026-11-03T09:10:00', 'Halo Budi, dijamin profit 30% kak', 'B2'],

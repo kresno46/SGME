@@ -28,7 +28,7 @@ Definisi:
   berhenti, menolak, atau bukan prospek.
 - **Median waktu balas:** dari pesan pelanggan pertama yang menunggu sampai balasan berikutnya, jam dinding (malam dan
   hari libur ikut dihitung).
-- Satu pelanggan pada satu nomor staf dihitung satu chat walau nomornya ditautkan ulang. Chat dari nomor yang sudah
+- Satu pelanggan pada satu staf dihitung satu chat walau nomornya ditautkan ulang atau staf memakai beberapa nomor. Chat dari nomor yang sudah
   dihapus dari tampilan tetap dihitung dan ditandai "(arsip)".
 - Laporan untuk periode lama memakai tahap pelanggan **terkini**, bukan tahap pada periode itu.
 

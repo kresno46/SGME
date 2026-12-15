@@ -34,7 +34,7 @@ export interface ReportInsight {
   nextAction: string;
 }
 
-/** Satu pelanggan pada satu nomor staf, sudah digabung lintas slot dan bebas pesan dobel. */
+/** Satu pelanggan pada satu staf, sudah digabung lintas slot dan nomor, dan bebas pesan dobel. */
 export interface Conversation {
   ref: ReportChatRef;
   ownerId: string;
