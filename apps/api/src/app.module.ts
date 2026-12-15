@@ -20,6 +20,7 @@ import { IntegrationsModule } from './integrations/integrations.module';
 import { LeadsModule } from './leads/leads.module';
 import { OutboundModule } from './outbound/outbound.module';
 import { PrismaModule } from './prisma/prisma.service';
+import { ReportsModule } from './reports/reports.module';
 import { RetentionModule } from './retention/retention.module';
 import { TemplatesModule } from './templates/templates.module';
 import { TrackingModule } from './tracking/tracking.module';
@@ -49,6 +50,7 @@ import { EmailOutreachModule } from './email-outreach/email-outreach.module';
     TrackingModule,
     AnalyticsModule,
     WhatsappModule,
+    ReportsModule,
     EmailOutreachModule,
     HealthModule,
   ],

@@ -1,0 +1,634 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { Prisma, Report } from '@smge/database';
+import { redactPersonalData, type ReportCreateInput } from '@smge/shared';
+import type {
+  ReportChatRef,
+  ReportCostsDto,
+  ReportCostSum,
+  ReportDetailDto,
+  ReportDto,
+  ReportMetrics,
+  ReportNarrative,
+  ReportSettingsDto,
+} from '@smge/types';
+import { AiService } from '../ai/ai.service';
+import { AuditService } from '../audit/audit.service';
+import type { RequestUser } from '../common/decorators/auth.decorators';
+import { SettingsService } from '../common/settings.service';
+import { BUSINESS_TIMEZONE, startOfMonth, startOfToday } from '../common/utils/refs';
+import { RequestMeta } from '../common/utils/request';
+import { env } from '../config/env';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  activeIn,
+  buildMetrics,
+  COLD_LOOKBACK_MS,
+  Conversation,
+  DAY_MS,
+  Period,
+  UNANSWERED_LOOKBACK_MS,
+} from './report-metrics';
+
+const AI_SETTING = 'reports.ai_chat_analysis';
+const TICK_MS = 60_000;
+/** Laporan RUNNING lebih lama dari ini dianggap terhenti (proses mati) */
+const STALE_MS = 2 * 3600_000;
+// shortcut: analisis berurutan dan dibatasi per laporan; sisanya dikerjakan laporan berikutnya. Paralelkan bila kurang.
+const MAX_CHATS_PER_REPORT = 500;
+const MAX_TRANSCRIPT_MESSAGES = 40;
+const MAX_MESSAGE_CHARS = 500;
+
+/** Percakapan beserta baris chat tempat hasil analisisnya disimpan dan teks yang boleh dikirim ke model. */
+interface LoadedConversation extends Conversation {
+  chatRowId: string;
+  contactName: string | null;
+}
+
+@Injectable()
+export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger('Reports');
+  private timer?: NodeJS.Timeout;
+  private running: Promise<void> | null = null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly ai: AiService,
+    private readonly audit: AuditService,
+  ) {}
+
+  onApplicationBootstrap() {
+    if (env().NODE_ENV === 'test') return;
+    this.timer = setInterval(() => this.kick(), TICK_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  private kick() {
+    void this.tick().catch((err) => this.logger.error(`Penjadwal gagal: ${(err as Error).name}`));
+  }
+
+  /** Membuat laporan mingguan yang jatuh tempo, lalu mengerjakan antrean. Satu jalan pada satu waktu per proses. */
+  tick(now = new Date()) {
+    this.running ??= this.work(now).finally(() => (this.running = null));
+    return this.running;
+  }
+
+  private async work(now: Date) {
+    await this.ensureWeekly(now);
+    await this.prisma.report.updateMany({
+      where: { status: 'RUNNING', startedAt: { lt: new Date(now.getTime() - STALE_MS) } },
+      data: { status: 'FAILED', errorMessage: 'Penyusunan terhenti. Buat ulang.', finishedAt: now },
+    });
+    for (;;) {
+      const next = await this.prisma.report.findFirst({
+        where: { status: 'PENDING' },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!next) return;
+      // Klaim bersyarat: proses lain yang lebih cepat menang.
+      const claimed = await this.prisma.report.updateMany({
+        where: { id: next.id, status: 'PENDING' },
+        data: { status: 'RUNNING', startedAt: new Date() },
+      });
+      if (claimed.count) await this.generate(next, now);
+    }
+  }
+
+  /** Senin 06.00 WIB ke atas: laporan Senin–Minggu minggu lalu. Menyusul sendiri bila server sempat mati. */
+  private async ensureWeekly(now: Date) {
+    const today = startOfToday(now);
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      timeZone: BUSINESS_TIMEZONE,
+      weekday: 'short',
+    }).format(now);
+    const sinceMonday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(weekday);
+    const monday = new Date(today.getTime() - sinceMonday * DAY_MS);
+    if (now.getTime() < monday.getTime() + 6 * 3600_000) return;
+    if (!(await this.prisma.whatsappChat.count())) return;
+    const periodStart = new Date(monday.getTime() - 7 * DAY_MS);
+    const weeklyKey = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIMEZONE }).format(
+      periodStart,
+    );
+    await this.prisma.report.createMany({
+      data: [{ periodStart, periodEnd: monday, weeklyKey }],
+      skipDuplicates: true,
+    });
+  }
+
+  // ------------------------------------------------------------ API
+
+  private dto(r: Report): ReportDto {
+    return {
+      id: r.id,
+      periodStart: r.periodStart.toISOString(),
+      periodEnd: r.periodEnd.toISOString(),
+      status: r.status,
+      weekly: !!r.weeklyKey,
+      errorMessage: r.errorMessage,
+      createdAt: r.createdAt.toISOString(),
+      finishedAt: r.finishedAt?.toISOString() ?? null,
+    };
+  }
+
+  async list(): Promise<ReportDto[]> {
+    const rows = await this.prisma.report.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    return rows.map((r) => this.dto(r));
+  }
+
+  async detail(id: string): Promise<ReportDetailDto> {
+    const r = await this.prisma.report.findUnique({ where: { id } });
+    if (!r) throw new NotFoundException('Laporan tidak ditemukan');
+    return {
+      ...this.dto(r),
+      metrics: r.metrics as ReportMetrics | null,
+      narrative: r.narrative as ReportNarrative | null,
+    };
+  }
+
+  async create(user: RequestUser, input: ReportCreateInput, meta: RequestMeta) {
+    const at = (d: string) => new Date(`${d}T00:00:00+07:00`);
+    const periodStart = at(input.from);
+    const periodEnd = new Date(at(input.to).getTime() + DAY_MS);
+    if (periodStart > new Date())
+      throw new BadRequestException('Periode belum dimulai. Pilih tanggal yang sudah lewat.');
+    const waiting = await this.prisma.report.findFirst({
+      where: { periodStart, periodEnd, status: { in: ['PENDING', 'RUNNING'] } },
+    });
+    if (waiting) return this.dto(waiting);
+    const row = await this.prisma.report.create({
+      data: { periodStart, periodEnd, requestedById: user.id },
+    });
+    await this.audit.log({
+      action: 'report.requested',
+      actor: user,
+      entityType: 'report',
+      entityId: row.id,
+      metadata: { from: input.from, to: input.to },
+      meta,
+    });
+    if (env().NODE_ENV !== 'test') this.kick();
+    return this.dto(row);
+  }
+
+  async getSettings(): Promise<ReportSettingsDto> {
+    const [aiChatAnalysis, status] = await Promise.all([
+      this.settings.getJson<boolean>(AI_SETTING, false),
+      this.ai.status(),
+    ]);
+    return { aiChatAnalysis, aiReady: status.configured };
+  }
+
+  async updateSettings(user: RequestUser, aiChatAnalysis: boolean, meta: RequestMeta) {
+    await this.settings.set(AI_SETTING, aiChatAnalysis, user.id);
+    await this.audit.log({
+      action: 'report.settings_updated',
+      actor: user,
+      entityType: 'system_setting',
+      metadata: { aiChatAnalysis },
+      meta,
+    });
+    return this.getSettings();
+  }
+
+  /**
+   * Biaya AI per laporan dari catatan pemakaian. Panggilan yang tercatat $0 karena harga model belum diisi
+   * saat itu diperkirakan dengan harga sekarang dan ditandai.
+   */
+  async costs(): Promise<ReportCostsDto> {
+    const [rows, reports, settings, status] = await Promise.all([
+      this.prisma.$queryRaw<
+        Array<{
+          reportId: string | null;
+          model: string;
+          simulated: boolean;
+          uncosted: boolean;
+          thisMonth: boolean;
+          calls: number;
+          chats: number;
+          promptTokens: number;
+          completionTokens: number;
+          costUsd: number;
+        }>
+      >`
+        SELECT input->>'reportId' AS "reportId",
+               model,
+               is_simulation AS simulated,
+               cost_usd = 0 AS uncosted,
+               created_at >= ${startOfMonth()} AS "thisMonth",
+               count(*)::int AS calls,
+               (count(*) FILTER (WHERE type = 'CHAT_INSIGHT' AND status = 'SUCCESS'))::int AS chats,
+               sum(prompt_tokens)::int AS "promptTokens",
+               sum(completion_tokens)::int AS "completionTokens",
+               sum(cost_usd)::float8 AS "costUsd"
+        FROM ai_interactions
+        WHERE type IN ('CHAT_INSIGHT', 'SALES_REPORT')
+        GROUP BY 1, 2, 3, 4, 5`,
+      this.prisma.report.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }),
+      this.ai.getSettings(),
+      this.ai.status(),
+    ]);
+
+    const empty = (): ReportCostSum => ({
+      calls: 0,
+      chats: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      costUsd: 0,
+      estimated: false,
+      unpriced: false,
+      simulated: false,
+    });
+    const thisMonth = empty();
+    const allTime = empty();
+    const perReport = new Map<string, ReportCostSum>(reports.map((r) => [r.id, empty()]));
+
+    for (const row of rows) {
+      let cost = row.costUsd;
+      let estimated = false;
+      let unpriced = false;
+      if (!row.simulated && row.uncosted && row.promptTokens + row.completionTokens > 0) {
+        // Penyedia sering membalas nama bertanggal (model-2024-07-18), harga diisi untuk nama dasarnya.
+        const price =
+          settings.pricing[row.model] ??
+          settings.pricing[row.model.replace(/-\d{4}-\d{2}-\d{2}$/, '')];
+        if (price) {
+          cost =
+            (row.promptTokens * price.inputPer1M + row.completionTokens * price.outputPer1M) / 1e6;
+          estimated = true;
+        } else unpriced = true;
+      }
+      const targets = [
+        allTime,
+        row.thisMonth ? thisMonth : undefined,
+        perReport.get(row.reportId ?? ''),
+      ];
+      for (const t of targets) {
+        if (!t) continue;
+        t.calls += row.calls;
+        t.chats += row.chats;
+        t.promptTokens += row.promptTokens;
+        t.completionTokens += row.completionTokens;
+        t.costUsd += cost;
+        t.estimated ||= estimated;
+        t.unpriced ||= unpriced;
+        t.simulated ||= row.simulated;
+      }
+    }
+
+    return {
+      model: status.model,
+      priceConfigured: status.priceConfigured,
+      thisMonth,
+      allTime,
+      reports: reports.map((r) => {
+        const { errorMessage: _, finishedAt: __, ...info } = this.dto(r);
+        return { ...info, ...perReport.get(r.id)! };
+      }),
+    };
+  }
+
+  // ------------------------------------------------------------ penyusunan
+
+  private async generate(report: Report, now: Date) {
+    try {
+      const { periodStart: from, periodEnd: to } = report;
+      const asOf = now < to ? now : to;
+      const previousFrom = new Date(from.getTime() - (to.getTime() - from.getTime()));
+      const current: Period = { from, to, asOf };
+      const previous: Period = { from: previousFrom, to: from, asOf: from };
+      const since = new Date(
+        Math.min(
+          previousFrom.getTime(),
+          from.getTime() - UNANSWERED_LOOKBACK_MS,
+          asOf.getTime() - COLD_LOOKBACK_MS,
+        ),
+      );
+      const conversations = await this.load(since, to);
+
+      const enabled = await this.settings.getJson<boolean>(AI_SETTING, false);
+      const ai = enabled
+        ? await this.analyze(conversations, current, report.id)
+        : {
+            analyzed: 0,
+            pending: 0,
+            note: 'Analisis isi chat belum dinyalakan, jadi laporan ini hanya berisi angka.',
+          };
+
+      const within = (d: Date, p: Period) => ({ gte: p.from, lt: p.to });
+      const optOutCount = (p: Period) =>
+        this.prisma.doNotContactEntry.count({
+          where: { channel: 'PHONE', createdAt: within(p.from, p) },
+        });
+      const [dnc, optCurrent, optPrevious, sent, failed] = await Promise.all([
+        this.prisma.doNotContactEntry.findMany({
+          where: { channel: 'PHONE' },
+          select: { valueNormalized: true },
+        }),
+        optOutCount(current),
+        optOutCount(previous),
+        this.prisma.whatsappBroadcastRecipient.count({
+          where: { status: 'SENT', sentAt: within(from, current) },
+        }),
+        this.prisma.whatsappBroadcastRecipient.count({
+          where: { status: 'FAILED', createdAt: within(from, current) },
+        }),
+      ]);
+      const metrics = buildMetrics({
+        conversations,
+        current,
+        previous,
+        optedOut: new Set(dnc.map((d) => d.valueNormalized)),
+        optOuts: { current: optCurrent, previous: optPrevious },
+        broadcast: { sent, failed },
+        ai,
+      });
+
+      let narrative: ReportNarrative | null = null;
+      if (enabled && metrics.current.activeChats > 0) {
+        try {
+          narrative = await this.narrate(report.id, metrics);
+        } catch (e) {
+          metrics.ai.note = `Ringkasan AI tidak tersedia: ${(e as Error).message}`;
+        }
+      }
+
+      await this.prisma.report.update({
+        where: { id: report.id },
+        data: {
+          status: 'DONE',
+          metrics: metrics as unknown as Prisma.InputJsonValue,
+          ...(narrative ? { narrative: narrative as unknown as Prisma.InputJsonValue } : {}),
+          finishedAt: new Date(),
+        },
+      });
+    } catch (err) {
+      this.logger.error(`Laporan ${report.id} gagal: ${(err as Error).message}`);
+      await this.prisma.report.update({
+        where: { id: report.id },
+        data: {
+          status: 'FAILED',
+          errorMessage: 'Laporan gagal disusun. Coba buat ulang; bila berulang, cek log server.',
+          finishedAt: new Date(),
+        },
+      });
+    }
+  }
+
+  /**
+   * Percakapan per (nomor staf, nomor pelanggan). Nomor yang dihapus dari tampilan tetap ikut, dan nomor yang
+   * ditautkan ulang tidak dihitung dobel (pesan yang sama dikenali dari ID WhatsApp-nya).
+   */
+  private async load(since: Date, to: Date): Promise<LoadedConversation[]> {
+    // shortcut: seluruh pesan jendela ini dibaca ke memori; agregasi di SQL bila sudah ratusan ribu pesan.
+    const [chats, firsts, messages] = await Promise.all([
+      this.prisma.whatsappChat.findMany({
+        select: {
+          id: true,
+          chatId: true,
+          contactName: true,
+          contactPhone: true,
+          ownerId: true,
+          sessionId: true,
+          owner: { select: { name: true } },
+          session: { select: { ownPhone: true, deletedAt: true } },
+          insight: true,
+          stageEvents: { select: { stage: true, at: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.whatsappMessage.groupBy({
+        by: ['chatId'],
+        where: { sentAt: { lt: to } },
+        _min: { sentAt: true },
+      }),
+      this.prisma.whatsappMessage.findMany({
+        where: { sentAt: { gte: since, lt: to } },
+        select: {
+          chatId: true,
+          externalId: true,
+          id: true,
+          direction: true,
+          status: true,
+          body: true,
+          sentAt: true,
+          media: { select: { filename: true } },
+        },
+        orderBy: [{ sentAt: 'asc' }, { createdAt: 'asc' }],
+      }),
+    ]);
+
+    const firstAt = new Map(firsts.map((f) => [f.chatId, f._min.sentAt!]));
+    const byChat = new Map<string, typeof messages>();
+    for (const m of messages) {
+      const list = byChat.get(m.chatId);
+      if (list) list.push(m);
+      else byChat.set(m.chatId, [m]);
+    }
+    const groups = new Map<string, typeof chats>();
+    for (const c of chats) {
+      if (!firstAt.has(c.id)) continue;
+      const key = `${c.session.ownPhone ?? c.sessionId}:${c.contactPhone ?? c.chatId}`;
+      groups.set(key, [...(groups.get(key) ?? []), c]);
+    }
+
+    return [...groups.values()].map((rows) => {
+      // Baris yang masih tampil di aplikasi didahulukan agar tautan chatnya bisa dibuka.
+      const main = [...rows].reverse().find((r) => !r.session.deletedAt) ?? rows.at(-1)!;
+      const seen = new Set<string>();
+      const merged = rows
+        .flatMap((r) => byChat.get(r.id) ?? [])
+        .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime())
+        .filter((m) => {
+          const key = m.externalId ?? m.id;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .map((m) => ({
+          direction: m.direction,
+          status: m.status,
+          // Nama berkas dokumen bisa memuat nama orang: cukup penandanya.
+          body: m.media?.filename && m.body === m.media.filename ? '[Lampiran dokumen]' : m.body,
+          sentAt: m.sentAt,
+        }));
+      const insight = rows
+        .flatMap((r) => (r.insight ? [r.insight] : []))
+        .sort((a, b) => b.analyzedThrough.getTime() - a.analyzedThrough.getTime())[0];
+      const name =
+        main.contactName ?? (main.contactPhone ? `+${main.contactPhone}` : 'Kontak tanpa nama');
+      return {
+        chatRowId: main.id,
+        contactName: main.contactName,
+        ref: {
+          chatId: main.id,
+          contact: name,
+          staffName: main.owner.name,
+          openable: !main.session.deletedAt,
+        },
+        ownerId: main.ownerId,
+        phone: main.contactPhone,
+        firstAt: new Date(Math.min(...rows.map((r) => firstAt.get(r.id)!.getTime()))),
+        messages: merged,
+        insight: insight ?? null,
+        history: rows.flatMap((r) => r.stageEvents).sort((a, b) => a.at.getTime() - b.at.getTime()),
+      };
+    });
+  }
+
+  /** Teks yang dikirim ke model: tanpa nama kontak, nama staf, nomor, atau email. */
+  private transcript(c: LoadedConversation) {
+    const names = [c.contactName, c.ref.staffName]
+      .flatMap((n) => (n ?? '').split(/\s+/))
+      .filter((w) => /^\p{L}{3,}$/u.test(w));
+    const hide = names.length
+      ? new RegExp(`(?<!\\p{L})(${names.join('|')})(?!\\p{L})`, 'giu')
+      : null;
+    return c.messages
+      .filter((m) => m.status !== 'FAILED')
+      .slice(-MAX_TRANSCRIPT_MESSAGES)
+      .map((m) => {
+        const body = redactPersonalData(m.body);
+        const clean = (hide ? body.replace(hide, '[nama]') : body).slice(0, MAX_MESSAGE_CHARS);
+        return `${m.direction === 'INBOUND' ? 'PELANGGAN' : 'STAF'}: ${clean}`;
+      })
+      .join('\n');
+  }
+
+  /** Lapis 1: hanya percakapan berbalasan yang punya pesan lebih baru dari analisis terakhirnya. */
+  private async analyze(conversations: LoadedConversation[], current: Period, reportId: string) {
+    const lastAt = (c: LoadedConversation) => c.messages.at(-1)!.sentAt;
+    const due = conversations.filter(
+      (c) =>
+        activeIn(c, current) &&
+        c.messages.some((m) => m.direction === 'INBOUND') &&
+        (!c.insight || c.insight.analyzedThrough < lastAt(c)),
+    );
+    let analyzed = 0;
+    let failures = 0;
+    let note: string | null = null;
+    for (const c of due.slice(0, MAX_CHATS_PER_REPORT)) {
+      try {
+        const out = await this.ai.analyzeChat(this.transcript(c), c.chatRowId, reportId);
+        const row = {
+          ...out,
+          objections: [...new Set(out.objections)],
+          analyzedThrough: lastAt(c),
+        };
+        const changed = c.insight?.stage !== row.stage;
+        const event = { stage: row.stage, at: row.analyzedThrough };
+        await this.prisma.$transaction([
+          this.prisma.whatsappChatInsight.upsert({
+            where: { chatId: c.chatRowId },
+            create: { chatId: c.chatRowId, ...row },
+            update: row,
+          }),
+          ...(changed
+            ? [this.prisma.whatsappStageEvent.create({ data: { chatId: c.chatRowId, ...event } })]
+            : []),
+        ]);
+        c.insight = row;
+        if (changed) c.history.push(event);
+        analyzed++;
+        failures = 0;
+      } catch (e) {
+        // Batas biaya atau AI tidak terpasang: berhenti. Galat sesaat: coba chat berikutnya, menyerah setelah 3.
+        const fatal = e instanceof ForbiddenException || e instanceof ServiceUnavailableException;
+        if (fatal || ++failures >= 3) {
+          note = `Analisis chat berhenti: ${(e as Error).message}`;
+          break;
+        }
+      }
+    }
+    const pending = due.length - analyzed;
+    if (pending && !note) note = `${pending} chat belum dianalisis.`;
+    return { analyzed, pending, note };
+  }
+
+  /** Lapis 2: angka dan hasil analisis dikirim dengan kode (K1, Staf A), lalu dipetakan balik di sini. */
+  private async narrate(reportId: string, m: ReportMetrics): Promise<ReportNarrative> {
+    const letters = (i: number) =>
+      (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') +
+      String.fromCharCode(65 + (i % 26));
+    const staffNames = [...new Set(m.staff.map((s) => s.name))];
+    const staffCode = new Map(staffNames.map((n, i) => [n, `Staf ${letters(i)}`]));
+    const customers = new Map<string, ReportChatRef>();
+    const codeByChat = new Map<string, string>();
+    const customer = ({ chatId, contact, staffName, openable }: ReportChatRef) => {
+      let code = codeByChat.get(chatId);
+      if (!code) {
+        code = `K${codeByChat.size + 1}`;
+        codeByChat.set(chatId, code);
+        customers.set(code, { chatId, contact, staffName, openable });
+      }
+      return `${code} (${staffCode.get(staffName) ?? 'Staf ?'})`;
+    };
+    const hours = (since: string) =>
+      Math.round((Date.now() - new Date(since).getTime()) / 3600_000);
+    const claimsByStaff = new Map<string, number>();
+    for (const c of m.claims)
+      claimsByStaff.set(c.staffName, (claimsByStaff.get(c.staffName) ?? 0) + 1);
+
+    const facts = [
+      `ANGKA PERIODE INI: ${JSON.stringify(m.current)}`,
+      `ANGKA PERIODE SEBELUMNYA: ${JSON.stringify(m.previous)}`,
+      `PERMINTAAN BERHENTI (ini/sebelumnya): ${m.optOuts.current}/${m.optOuts.previous}`,
+      `KIRIM TERJADWAL: ${m.broadcast.sent} terkirim, ${m.broadcast.failed} gagal`,
+      'PER STAF:',
+      ...m.staff.map(({ userId: _, name, ...t }) => `${staffCode.get(name)}: ${JSON.stringify(t)}`),
+      `TAHAP PELANGGAN: ${JSON.stringify(m.stages)}`,
+      `CORONG (pernah sampai tiap tahap): ${JSON.stringify(m.funnel)}`,
+      `KEBERATAN: ${JSON.stringify(m.objections)}`,
+      'PELANGGAN PRIORITAS:',
+      ...m.hot.map(
+        (h) =>
+          `${customer(h)}: ${h.stage}, minat ${h.interest}. ${redactPersonalData(h.summary)} Saran: ${redactPersonalData(h.nextAction)}`,
+      ),
+      'BELUM DIBALAS:',
+      ...m.unanswered.map((u) => `${customer(u)}: menunggu ${hours(u.waitingSince)} jam`),
+      `PROSPEK DINGIN (tidak ada pesan 7 hari atau lebih): ${m.cold?.total ?? 0}`,
+      ...(m.cold?.items ?? [])
+        .slice(0, 10)
+        .map(
+          (x) =>
+            `${customer(x)}: ${x.stage ?? 'tahap belum diketahui'}, diam ${hours(x.lastAt)} jam`,
+        ),
+      'PESAN STAF BERISI KLAIM TERLARANG (misalnya menjanjikan profit):',
+      ...[...claimsByStaff].map(([name, n]) => `${staffCode.get(name)}: ${n} pesan`),
+    ].join('\n');
+
+    const out = await this.ai.writeSalesReport(facts, reportId);
+
+    const nameOfStaff = new Map([...staffCode].map(([name, code]) => [code, name]));
+    const back = (text: string) =>
+      text
+        .replace(/\bStaf [A-Z]{1,2}\b/g, (code) => nameOfStaff.get(code) ?? code)
+        .replace(/\bK\d{1,3}\b/g, (code) => customers.get(code)?.contact ?? code);
+    return {
+      summary: back(out.summary),
+      actions: out.actions.slice(0, 5).map((a) => ({
+        title: back(a.title),
+        reason: back(a.reason),
+        who: back(a.who),
+        chats: [...new Set(a.refs)].flatMap((r) => customers.get(r.trim()) ?? []),
+      })),
+      risks: out.risks.slice(0, 5).map(back),
+      staffNotes: out.staffNotes.map((s) => ({ staff: back(s.staff), note: back(s.note) })),
+    };
+  }
+}

@@ -74,7 +74,7 @@ export class DataScopeInterceptor implements NestInterceptor {
         .toLowerCase()
         .replace(/\/+$/, '');
       if (
-        ['/campaigns', '/integrations', '/conversations', '/tracking-links'].some(
+        ['/campaigns', '/integrations', '/conversations', '/tracking-links', '/reports'].some(
           (p) => path === p || path.startsWith(`${p}/`),
         ) ||
         path === '/analytics/report'

@@ -41,6 +41,21 @@ export class SimulatedProvider implements LlmProvider {
         keyPoints: [`${tag} Contoh poin penting`],
         nextStep: `${tag} Contoh langkah berikutnya`,
       },
+      chat_insight: {
+        stage: 'TERTARIK',
+        interest: 'MEDIUM',
+        objections: [],
+        summary: `${tag} Contoh ringkasan percakapan.`,
+        nextAction: `${tag} Contoh langkah untuk staf`,
+      },
+      sales_report: {
+        summary: `${tag} Contoh ringkasan eksekutif.`,
+        actions: [
+          { title: `${tag} Contoh langkah`, reason: 'Contoh alasan', who: 'Tim', refs: [] },
+        ],
+        risks: [],
+        staffNotes: [],
+      },
     };
     const output = outputs[req.schemaName];
     if (!output) throw new Error(`Skema simulasi tidak dikenal: ${req.schemaName}`);

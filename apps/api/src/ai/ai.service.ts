@@ -16,6 +16,9 @@ import {
 import type { AiInteractionType, Prisma } from '@smge/database';
 import {
   AI_INTERACTION_TYPE_LABELS,
+  CHAT_INTERESTS,
+  CHAT_OBJECTIONS,
+  CHAT_STAGES,
   CONTACT_CHANNEL_LABELS,
   detectProhibitedClaims,
   INTEREST_LEVEL_LABELS,
@@ -43,7 +46,15 @@ import { LeadActivityService } from '../leads/lead-activity.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { KnowledgeService } from './knowledge.service';
 import { LLM_PROVIDER, LlmProvider, LlmProviderError } from './providers/llm-provider';
-import { BASE_RULES, data, HANDOFF_GUIDE, knowledgeSection, SCHEMAS, SchemaName } from './prompts';
+import {
+  BASE_RULES,
+  data,
+  HANDOFF_GUIDE,
+  knowledgeSection,
+  REPORT_RULES,
+  SCHEMAS,
+  SchemaName,
+} from './prompts';
 
 const SETTING_KEYS = {
   model: 'ai.model',
@@ -78,9 +89,33 @@ const summaryOut = z.object({
   nextStep: z.string(),
 });
 
+const insightOut = z.object({
+  stage: z.enum(CHAT_STAGES),
+  interest: z.enum(CHAT_INTERESTS),
+  objections: z.array(z.enum(CHAT_OBJECTIONS)),
+  summary: z.string().min(1).max(1000),
+  nextAction: z.string().max(500),
+});
+const salesReportOut = z.object({
+  summary: z.string().min(1),
+  actions: z.array(
+    z.object({
+      title: z.string(),
+      reason: z.string(),
+      who: z.string(),
+      refs: z.array(z.string()),
+    }),
+  ),
+  risks: z.array(z.string()),
+  staffNotes: z.array(z.object({ staff: z.string(), note: z.string() })),
+});
+export type ChatInsightOutput = z.infer<typeof insightOut>;
+export type SalesReportOutput = z.infer<typeof salesReportOut>;
+
 interface RunOptions<T> {
   type: AiInteractionType;
-  user: RequestUser;
+  /** Kosong untuk job terjadwal (laporan otomatis) */
+  user?: RequestUser;
   leadId?: string | null;
   schemaName: SchemaName;
   output: z.ZodType<T>;
@@ -200,6 +235,44 @@ export class AiService {
     return Number(r._sum.costUsd ?? 0);
   }
 
+  // ------------------------------------------------------------ laporan atasan
+
+  /**
+   * Membaca satu percakapan untuk laporan. `transcript` sudah disensor pemanggil. textOf kosong: keluarannya hanya
+   * dibaca atasan, jadi kutipan klaim terlarang staf tidak boleh membuatnya diblokir guardrail pesan keluar.
+   */
+  async analyzeChat(
+    transcript: string,
+    chatId: string,
+    reportId: string,
+  ): Promise<ChatInsightOutput> {
+    const { out } = await this.run({
+      type: 'CHAT_INSIGHT',
+      schemaName: 'chat_insight',
+      output: insightOut,
+      system: REPORT_RULES,
+      prompt: `${data('PERCAKAPAN WHATSAPP (terlama di atas)', transcript)}\n\nNilai percakapan ini.`,
+      maxTokens: 600,
+      textOf: () => '',
+      logInput: { chatId, reportId },
+    });
+    return out;
+  }
+
+  async writeSalesReport(facts: string, reportId: string): Promise<SalesReportOutput> {
+    const { out } = await this.run({
+      type: 'SALES_REPORT',
+      schemaName: 'sales_report',
+      output: salesReportOut,
+      system: REPORT_RULES,
+      prompt: `${data('DATA PERIODE', facts)}\n\nTulis laporan untuk atasan: apa yang terjadi dan apa yang harus dilakukan berikutnya.`,
+      maxTokens: 2500,
+      textOf: () => '',
+      logInput: { reportId },
+    });
+    return out;
+  }
+
   // ------------------------------------------------------------ pipeline
 
   private async run<T>(o: RunOptions<T>): Promise<{ out: T; meta: Omit<AiResultMeta, 'sources'> }> {
@@ -222,7 +295,7 @@ export class AiService {
     const base = {
       type: o.type,
       model,
-      userId: o.user.id,
+      userId: o.user?.id ?? null,
       leadId: o.leadId ?? null,
       input: o.logInput as Prisma.InputJsonValue,
       isSimulation: this.provider.simulated,
