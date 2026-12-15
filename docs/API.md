@@ -72,6 +72,17 @@ Respons: `{ items, page, pageSize, total, totalPages }`.
 
 Username dinormalisasi (`@Solid.Mini` → `solid.mini`) dan unik.
 
+## Laporan (khusus Super Admin, lihat [LAPORAN.md](LAPORAN.md))
+
+| Method | Path                | Izin             | Keterangan                                        |
+| ------ | ------------------- | ---------------- | ------------------------------------------------- |
+| GET    | `/reports`          | `analytics:read` | 50 laporan terbaru                                |
+| GET    | `/reports/:id`      | `analytics:read` | Angka dan narasi                                  |
+| POST   | `/reports`          | `analytics:read` | `{ from, to }` (`YYYY-MM-DD`, WIB) → diantrekan   |
+| GET    | `/reports/costs`    | `analytics:read` | Token dan biaya AI: per laporan, bulan ini, total |
+| GET    | `/reports/settings` | `analytics:read` | `{ aiChatAnalysis, aiReady }`                     |
+| PUT    | `/reports/settings` | `analytics:read` | `{ aiChatAnalysis }`: izinkan AI membaca isi chat |
+
 ## Analitik
 
 | Method | Path                  | Permission       | Keterangan                                                                                                                                                    |
