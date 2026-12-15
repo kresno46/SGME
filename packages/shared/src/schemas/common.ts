@@ -1,5 +1,23 @@
 import { z } from 'zod';
 
+type WithoutDefaults<S extends z.ZodRawShape> = {
+  [K in keyof S]: S[K] extends z.ZodDefault<infer Inner> ? Inner : S[K];
+};
+
+/**
+ * Skema PATCH dari skema buat: semua field opsional, tanpa nilai bawaan. Zod 4 mengisi `.default()` walau field
+ * dibungkus opsional, sehingga `.partial()` saja akan mengembalikan field yang tidak dikirim ke nilai bawaannya.
+ */
+export function patchOf<S extends z.ZodRawShape>(schema: z.ZodObject<S>) {
+  const shape = Object.fromEntries(
+    Object.entries(schema.shape).map(([key, field]) => [
+      key,
+      field instanceof z.ZodDefault ? field.unwrap() : field,
+    ]),
+  ) as WithoutDefaults<S>;
+  return z.object(shape).partial();
+}
+
 export const uuidSchema = z.string().uuid('ID tidak valid');
 
 /** Query pagination standar untuk endpoint daftar. */

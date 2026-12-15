@@ -1,7 +1,7 @@
 import './zod-locale';
 
 export * from './enums';
-export { indonesianErrorMap } from './zod-locale';
+export { indonesianError } from './zod-locale';
 export * from './labels';
 export * from './permissions';
 export * from './normalize';

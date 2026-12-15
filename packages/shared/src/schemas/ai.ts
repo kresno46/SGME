@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { AI_INTERACTION_TYPES, AI_MODES, KNOWLEDGE_CATEGORIES, KNOWLEDGE_STATUSES } from '../enums';
-import { optionalText, paginationQuerySchema } from './common';
+import { optionalText, paginationQuerySchema, patchOf } from './common';
 
 // ---------------------------------------------------------------- knowledge base
 
 export const knowledgeDocumentSchema = z.object({
   title: z.string().trim().min(3, 'Judul minimal 3 karakter').max(200),
-  category: z.enum(KNOWLEDGE_CATEGORIES, { errorMap: () => ({ message: 'Pilih kategori' }) }),
+  category: z.enum(KNOWLEDGE_CATEGORIES, { error: 'Pilih kategori' }),
   content: z
     .string()
     .trim()
@@ -15,9 +15,10 @@ export const knowledgeDocumentSchema = z.object({
   status: z.enum(KNOWLEDGE_STATUSES).default('DRAFT'),
 });
 export type KnowledgeDocumentInput = z.input<typeof knowledgeDocumentSchema>;
-export const updateKnowledgeDocumentSchema = knowledgeDocumentSchema
-  .partial()
-  .refine((d) => Object.keys(d).length > 0, 'Tidak ada perubahan');
+export const updateKnowledgeDocumentSchema = patchOf(knowledgeDocumentSchema).refine(
+  (d) => Object.keys(d).length > 0,
+  'Tidak ada perubahan',
+);
 
 export const listKnowledgeQuerySchema = paginationQuerySchema.extend({
   category: z.enum(KNOWLEDGE_CATEGORIES).optional(),

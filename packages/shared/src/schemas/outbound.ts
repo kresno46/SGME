@@ -8,7 +8,7 @@ import {
 } from '../enums';
 import { findUnknownPlaceholders } from '../outbound';
 import { optionalDate } from './campaigns';
-import { optionalText, paginationQuerySchema } from './common';
+import { optionalText, paginationQuerySchema, patchOf } from './common';
 
 const optionalUuid = z
   .string()
@@ -40,7 +40,7 @@ export const templateSchema = z.object({
   isActive: z.boolean().default(true),
 });
 export type TemplateInput = z.input<typeof templateSchema>;
-export const updateTemplateSchema = templateSchema.partial();
+export const updateTemplateSchema = patchOf(templateSchema);
 
 // ---------------------------------------------------------------- tugas
 
@@ -102,7 +102,7 @@ export const taskActionSchema = z.discriminatedUnion('action', [
     action: z.literal('mark_sent'),
     /** Operator wajib mencentang konfirmasi bahwa pesan BENAR-BENAR sudah terkirim */
     confirmed: z.literal(true, {
-      errorMap: () => ({ message: 'Centang konfirmasi bahwa pesan sudah benar-benar terkirim' }),
+      error: 'Centang konfirmasi bahwa pesan sudah benar-benar terkirim',
     }),
     message: message.optional(),
   }),

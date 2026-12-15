@@ -9,6 +9,10 @@ import {
   normalizePhone,
   normalizeTikTokUsername,
   passwordSchema,
+  updateCampaignSchema,
+  updateKnowledgeDocumentSchema,
+  updateLeadSchema,
+  updateTemplateSchema,
   updateTikTokAccountSchema,
 } from '../src';
 
@@ -117,5 +121,20 @@ describe('skema akun TikTok', () => {
 
   it('update kosong ditolak', () => {
     expect(updateTikTokAccountSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('skema update (PATCH) tidak mengisi nilai bawaan', () => {
+  // Zod 4 mengisi `.default()` walau field dibungkus opsional; field yang tidak dikirim harus tetap tidak berubah.
+  it.each([
+    ['akun TikTok', updateTikTokAccountSchema, { displayName: 'Baru' }],
+    ['prospek', updateLeadSchema, { notes: 'catatan' }],
+    ['campaign', updateCampaignSchema, { name: 'Baru' }],
+    ['template', updateTemplateSchema, { name: 'Baru' }],
+    ['dokumen pengetahuan', updateKnowledgeDocumentSchema, { title: 'Judul baru' }],
+  ])('%s', (_name, schema, input) => {
+    const parsed = schema.safeParse(input);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual(input);
   });
 });

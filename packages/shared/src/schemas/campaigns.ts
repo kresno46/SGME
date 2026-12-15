@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CAMPAIGN_STATUSES, CAMPAIGN_TYPES, MARKETING_LANES } from '../enums';
-import { optionalText, paginationQuerySchema } from './common';
+import { optionalText, paginationQuerySchema, patchOf } from './common';
 
 /** Tanggal dari input form ("2026-10-15") atau ISO; string kosong = null. */
 export const optionalDate = z
@@ -17,14 +17,14 @@ export const optionalDate = z
   });
 
 const money = z.coerce
-  .number({ invalid_type_error: 'Harus berupa angka' })
+  .number({ error: 'Harus berupa angka' })
   .min(0, 'Tidak boleh negatif')
   .max(1e12, 'Nilai terlalu besar');
 
 const campaignFields = z.object({
   name: z.string().trim().min(3, 'Nama campaign minimal 3 karakter').max(150),
-  lane: z.enum(MARKETING_LANES, { errorMap: () => ({ message: 'Pilih jalur pemasaran' }) }),
-  type: z.enum(CAMPAIGN_TYPES, { errorMap: () => ({ message: 'Pilih jenis campaign' }) }),
+  lane: z.enum(MARKETING_LANES, { error: 'Pilih jalur pemasaran' }),
+  type: z.enum(CAMPAIGN_TYPES, { error: 'Pilih jenis campaign' }),
   status: z.enum(CAMPAIGN_STATUSES).default('DRAFT'),
   target: optionalText(300),
   description: optionalText(2000),
@@ -55,8 +55,7 @@ export const createCampaignSchema = campaignFields.refine(dateOrder, dateOrderEr
 export type CreateCampaignInput = z.input<typeof createCampaignSchema>;
 export type CreateCampaignData = z.output<typeof createCampaignSchema>;
 
-export const updateCampaignSchema = campaignFields
-  .partial()
+export const updateCampaignSchema = patchOf(campaignFields)
   .refine((d) => Object.keys(d).length > 0, 'Tidak ada perubahan')
   .refine(dateOrder, dateOrderError);
 export type UpdateCampaignData = z.output<typeof updateCampaignSchema>;

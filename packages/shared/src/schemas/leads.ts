@@ -8,7 +8,7 @@ import {
 } from '../enums';
 import { isValidTikTokUsername, normalizePhone } from '../normalize';
 import { optionalDate } from './campaigns';
-import { optionalText, paginationQuerySchema } from './common';
+import { optionalText, paginationQuerySchema, patchOf } from './common';
 
 const optionalUuid = z
   .string()
@@ -36,8 +36,8 @@ const phone = optionalText(30).refine(
 const tags = z
   .array(z.string().trim().toLowerCase().min(1).max(30))
   .max(20, 'Maksimal 20 tag')
-  .default([])
-  .transform((t) => [...new Set(t)]);
+  .transform((t) => [...new Set(t)])
+  .default([]);
 
 export const consentInputSchema = z.object({
   channel: z.enum(CONTACT_CHANNELS),
@@ -52,7 +52,7 @@ const leadFields = z.object({
   tiktokUsername,
   email,
   phone,
-  source: z.enum(LEAD_SOURCES, { errorMap: () => ({ message: 'Pilih sumber prospek' }) }),
+  source: z.enum(LEAD_SOURCES, { error: 'Pilih sumber prospek' }),
   sourceAccountId: optionalUuid,
   sourceCampaignId: optionalUuid,
   interestLevel: z.enum(INTEREST_LEVELS).default('UNKNOWN'),
@@ -77,8 +77,7 @@ export const createLeadSchema = leadFields
 export type CreateLeadInput = z.input<typeof createLeadSchema>;
 export type CreateLeadData = z.output<typeof createLeadSchema>;
 
-export const updateLeadSchema = leadFields
-  .partial()
+export const updateLeadSchema = patchOf(leadFields)
   .extend({ status: z.enum(LEAD_STATUSES).optional() })
   .refine((d) => Object.keys(d).length > 0, 'Tidak ada perubahan');
 export type UpdateLeadData = z.output<typeof updateLeadSchema>;
@@ -164,7 +163,7 @@ export const leadImportOptionsSchema = z.object({
   tags: tags,
   /** Data ini sah & pemiliknya setuju dihubungi untuk kanal yang ditandai di kolom consent_* */
   lawfulBasisConfirmed: z.literal(true, {
-    errorMap: () => ({ message: 'Konfirmasi bahwa data diperoleh secara sah' }),
+    error: 'Konfirmasi bahwa data diperoleh secara sah',
   }),
   duplicateStrategy: z.enum(['skip', 'update_empty']).default('skip'),
 });

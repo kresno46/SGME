@@ -6,7 +6,7 @@ import { emailSchema, passwordSchema } from './auth';
 export const createUserSchema = z.object({
   name: z.string().trim().min(2, 'Nama minimal 2 karakter').max(100),
   email: emailSchema,
-  role: z.enum(ROLE_CODES, { errorMap: () => ({ message: 'Role tidak valid' }) }),
+  role: z.enum(ROLE_CODES, { error: 'Role tidak valid' }),
   password: passwordSchema,
 });
 export type CreateUserInput = z.infer<typeof createUserSchema>;
