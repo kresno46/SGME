@@ -46,6 +46,8 @@ services:
     restart: unless-stopped
     environment:
       WAHA_API_KEY: ${WAHA_API_KEY:-}
+      # WhatsApp menolak versi Web yang usang (nomor macet di "Memulai"). Ambil versi terbaru saat start.
+      WAHA_NOWEB_WA_VERSION: ${WAHA_NOWEB_WA_VERSION:-auto-web}
     ports:
       - '127.0.0.1:3050:3000'
     volumes:

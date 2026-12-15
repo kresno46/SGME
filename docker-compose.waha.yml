@@ -16,6 +16,8 @@ services:
     environment:
       # Tanpa kunci, WAHA membuat kunci acak sendiri dan semua panggilan SMGE ditolak 401.
       WAHA_API_KEY: ${WAHA_API_KEY:?isi WAHA_API_KEY di .env.production (openssl rand -hex 16)}
+      # WhatsApp menolak versi Web yang usang (nomor macet di "Memulai"). Ambil versi terbaru saat start.
+      WAHA_NOWEB_WA_VERSION: ${WAHA_NOWEB_WA_VERSION:-auto-web}
     volumes:
       - waha_sessions:/app/.sessions
     # Satu sesi menjalankan WhatsApp Web; batasi supaya WAHA tidak menghabiskan memori server.
