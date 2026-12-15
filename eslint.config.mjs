@@ -37,6 +37,7 @@ export default tseslint.config(
       'infrastructure/browser-dm-sender/*.js',
       'infrastructure/browser-dm-sender/*browser.test.mjs',
       'infrastructure/follower-collector/*.js',
+      'apps/dashboard/test/*.browser.cjs',
     ],
     languageOptions: { globals: { ...globals.browser, chrome: 'readonly' } },
   },

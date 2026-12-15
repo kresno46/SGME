@@ -147,7 +147,6 @@ function MessageFile({ m }: { m: WhatsappMessageDto }) {
         </div>
       </div>
       {isAudio && (
-        // eslint-disable-next-line jsx-a11y/media-has-caption -- pesan suara pelanggan, tidak ada teks pendamping
         <audio src={mediaUrl(m)} controls preload="none" aria-label={name} className="w-full" />
       )}
       <div className="flex flex-wrap items-center gap-x-4">
