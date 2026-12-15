@@ -219,6 +219,8 @@ enum AiInteractionType {
   CONVERSATION_SUMMARY
   AUTO_REPLY
   KNOWLEDGE_QA
+  CHAT_INSIGHT
+  SALES_REPORT
 }
 
 enum AiInteractionStatus {
@@ -910,6 +912,8 @@ model WhatsappChat {
   owner User @relation("WhatsappChatOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   initiatedBy User? @relation("WhatsappChatInitiator", fields: [initiatedById], references: [id], onDelete: SetNull)
   messages WhatsappMessage[]
+  insight WhatsappChatInsight?
+  stageEvents WhatsappStageEvent[]
   @@unique([sessionId, chatId])
   @@index([ownerId, lastMessageAt])
   @@index([sessionId, initiatedAt])
@@ -1243,4 +1247,63 @@ model SystemSetting {
   updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@map("system_settings")
+}
+
+enum ReportStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+/// Laporan untuk atasan: angka dihitung kode (metrics), narasi ditulis AI (narrative). Disimpan utuh sebagai arsip.
+model Report {
+  id           String       @id @default(uuid()) @db.Uuid
+  /// Awal (termasuk) dan akhir (tidak termasuk) periode, pada tengah malam WIB
+  periodStart  DateTime     @map("period_start")
+  periodEnd    DateTime     @map("period_end")
+  status       ReportStatus @default(PENDING)
+  /// Tanggal Senin periode untuk laporan mingguan otomatis (mencegah dobel); null untuk laporan manual
+  weeklyKey    String?      @unique @map("weekly_key")
+  metrics      Json?
+  narrative    Json?
+  errorMessage String?      @map("error_message")
+  /// Pembuat laporan manual; null untuk yang otomatis
+  requestedById String?     @map("requested_by_id") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at")
+  startedAt    DateTime?    @map("started_at")
+  finishedAt   DateTime?    @map("finished_at")
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("reports")
+}
+
+/// Hasil AI membaca satu chat (kondisi terakhir). Dianalisis ulang hanya bila ada pesan baru.
+model WhatsappChatInsight {
+  chatId          String   @id @map("chat_id") @db.Uuid
+  /// Waktu pesan terakhir yang ikut dianalisis
+  analyzedThrough DateTime @map("analyzed_through")
+  stage           String
+  interest        String
+  objections      String[]
+  summary         String
+  nextAction      String   @map("next_action")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  chat            WhatsappChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@map("whatsapp_chat_insights")
+}
+
+/// Satu baris tiap kali tahap pelanggan berubah menurut analisis, supaya corong dan lama di tahap bisa dihitung.
+model WhatsappStageEvent {
+  id     String   @id @default(uuid()) @db.Uuid
+  chatId String   @map("chat_id") @db.Uuid
+  stage  String
+  /// Waktu pesan terakhir pada analisis yang menemukan tahap ini
+  at     DateTime
+  chat   WhatsappChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@index([chatId, at])
+  @@map("whatsapp_stage_events")
 }

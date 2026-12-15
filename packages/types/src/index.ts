@@ -985,3 +985,117 @@ export interface WhatsappBroadcastRecipientDto {
 export interface WhatsappBroadcastDetailDto extends WhatsappBroadcastDto {
   recipients: WhatsappBroadcastRecipientDto[];
 }
+
+export interface ReportTotals {
+  activeChats: number;
+  newChats: number;
+  inbound: number;
+  outbound: number;
+  /** Chat yang pesan terakhirnya dari pelanggan dan belum dibalas lebih dari 24 jam (30 hari terakhir) */
+  unanswered: number;
+  /** Median menit sampai pesan pelanggan dibalas; null bila tidak ada balasan pada periode */
+  medianReplyMinutes: number | null;
+}
+
+export interface ReportChatRef {
+  chatId: string;
+  contact: string;
+  staffName: string;
+  /** false bila nomornya sudah dihapus dari tampilan: chat tidak bisa dibuka dari aplikasi */
+  openable: boolean;
+}
+
+export interface ReportMetrics {
+  current: ReportTotals;
+  previous: ReportTotals;
+  optOuts: { current: number; previous: number };
+  broadcast: { sent: number; failed: number };
+  staff: Array<ReportTotals & { userId: string; name: string }>;
+  unanswered: Array<ReportChatRef & { waitingSince: string }>;
+  hot: Array<
+    ReportChatRef & { stage: string; interest: string; summary: string; nextAction: string }
+  >;
+  stages: Array<{ stage: string; count: number }>;
+  objections: Array<{ objection: string; count: number }>;
+  claims: Array<ReportChatRef & { sentAt: string; label: string; quote: string }>;
+  /** Tidak ada pada laporan yang dibuat sebelum corong tersedia */
+  funnel?: {
+    stages: Array<{
+      stage: string;
+      /** Pelanggan yang pernah sampai tahap ini atau lebih jauh */
+      reached: number;
+      /** Pelanggan yang sekarang berada di tahap ini */
+      now: number;
+      /** Median hari sejak masuk tahap, untuk yang sekarang di sini; null bila belum ada riwayat */
+      medianDays: number | null;
+    }>;
+    rejected: number;
+    notProspect: number;
+  };
+  /** Prospek yang sudah lama tidak ada pesan. Tidak ada pada laporan lama. */
+  cold?: {
+    total: number;
+    items: Array<
+      ReportChatRef & { stage: string | null; lastAt: string; silent: 'PELANGGAN' | 'STAF' }
+    >;
+  };
+  ai: { analyzed: number; pending: number; note: string | null };
+}
+
+export interface ReportNarrative {
+  summary: string;
+  actions: Array<{ title: string; reason: string; who: string; chats: ReportChatRef[] }>;
+  risks: string[];
+  staffNotes: Array<{ staff: string; note: string }>;
+}
+
+export interface ReportDto {
+  id: string;
+  periodStart: string;
+  /** Tidak termasuk */
+  periodEnd: string;
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
+  weekly: boolean;
+  errorMessage: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface ReportDetailDto extends ReportDto {
+  metrics: ReportMetrics | null;
+  narrative: ReportNarrative | null;
+}
+
+export interface ReportCostSum {
+  calls: number;
+  /** Chat yang berhasil dianalisis */
+  chats: number;
+  promptTokens: number;
+  completionTokens: number;
+  costUsd: number;
+  /** Sebagian biaya dihitung dari harga sekarang karena tidak tercatat saat panggilan */
+  estimated: boolean;
+  /** Ada pemakaian yang belum bisa dihitung: harga modelnya belum diisi */
+  unpriced: boolean;
+  /** Ada keluaran simulasi, yang tidak berbiaya */
+  simulated: boolean;
+}
+
+export interface ReportCostRow
+  extends
+    ReportCostSum,
+    Pick<ReportDto, 'id' | 'periodStart' | 'periodEnd' | 'status' | 'weekly' | 'createdAt'> {}
+
+export interface ReportCostsDto {
+  model: string | null;
+  priceConfigured: boolean;
+  thisMonth: ReportCostSum;
+  allTime: ReportCostSum;
+  reports: ReportCostRow[];
+}
+
+export interface ReportSettingsDto {
+  aiChatAnalysis: boolean;
+  /** Provider AI tersedia di server */
+  aiReady: boolean;
+}

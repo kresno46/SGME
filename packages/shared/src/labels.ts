@@ -223,6 +223,8 @@ export const AI_INTERACTION_TYPE_LABELS: Record<AiInteractionType, string> = {
   CONVERSATION_SUMMARY: 'Ringkasan',
   AUTO_REPLY: 'Auto-reply',
   KNOWLEDGE_QA: 'Tanya jawab',
+  CHAT_INSIGHT: 'Analisis chat',
+  SALES_REPORT: 'Laporan penjualan',
 };
 
 export const AI_MODE_LABELS: Record<AiMode, string> = {
