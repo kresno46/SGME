@@ -6,6 +6,7 @@ import {
   Bot,
   Cable,
   LayoutDashboard,
+  FileText,
   Megaphone,
   MessageCircle,
   Mail,
@@ -92,6 +93,14 @@ const ALL_NAV_ITEMS: NavItem[] = [
     icon: MessagesSquare,
     permission: PERMISSIONS.CONVERSATIONS_READ,
     phase: 4,
+  },
+  {
+    title: 'Laporan',
+    href: '/reports',
+    icon: FileText,
+    permission: PERMISSIONS.ANALYTICS_READ,
+    superAdminOnly: true,
+    phase: 5,
   },
   {
     title: 'Analitik',

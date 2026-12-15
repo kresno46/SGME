@@ -24,6 +24,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/common';
@@ -488,7 +489,8 @@ export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
   const [search, setSearch] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string | null>(null);
+  // ?chat=<id> membuka percakapan langsung, mis. dari tautan di halaman Laporan.
+  const [selected, setSelected] = useState<string | null>(useSearchParams().get('chat'));
   const q = useDebounce(search, 300);
   const chats = useChats({
     search: q || undefined,
