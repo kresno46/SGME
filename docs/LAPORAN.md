@@ -18,6 +18,8 @@ Angka dihitung kode (`apps/api/src/reports/report-metrics.ts`); AI tidak pernah 
 | -------------------------------------------------------------------------------- | -------------------------------- |
 | Chat aktif/baru, pesan masuk/keluar, belum dibalas, median waktu balas, per staf | Kode                             |
 | Minta berhenti, kirim terjadwal terkirim/gagal                                   | Kode                             |
+| Jangkauan nomor: dihubungi, membalas dalam 3 hari, tanpa WhatsApp, dilewati      | Kode                             |
+| Kecepatan membalas, tindak lanjut, tingkat balas per kirim terjadwal             | Kode                             |
 | Pesan staf berisi klaim terlarang (mis. janji profit)                            | Kode (`detectProhibitedClaims`)  |
 | Tahap pelanggan, keberatan, pelanggan prioritas                                  | AI per chat                      |
 | Ringkasan dan langkah berikutnya                                                 | AI dari angka dan hasil per chat |
@@ -31,6 +33,47 @@ Definisi:
 - Satu pelanggan pada satu staf dihitung satu chat walau nomornya ditautkan ulang atau staf memakai beberapa nomor. Chat dari nomor yang sudah
   dihapus dari tampilan tetap dihitung dan ditandai "(arsip)".
 - Laporan untuk periode lama memakai tahap pelanggan **terkini**, bukan tahap pada periode itu.
+
+## Jangkauan nomor
+
+Bagian "Jangkauan nomor" menjawab: dari nomor yang dihubungi staf, berapa yang membalas. Seluruhnya hitungan kode;
+hanya kolom "Berminat (AI)" memakai hasil analisis chat dan kosong bila analisis belum dinyalakan.
+
+- **Dihubungi:** satu nomor per staf yang pesan pertamanya (yang terkirim) dikirim staf pada periode, lewat chat baru,
+  kirim terjadwal, atau dari ponsel. Pelanggan yang menghubungi duluan tidak dihitung.
+- **Membalas:** balasan apa pun, termasuk "STOP" atau balasan otomatis, bila datang dalam 3 hari sejak pesan pertama
+  (`REPLY_WINDOW_MS`). Yang datang setelahnya masuk "Tidak membalas" dan ditandai "membalas setelah 3 hari".
+- **Masih menunggu:** belum membalas dan batas 3 harinya belum lewat. Tidak dihitung gagal. **Tingkat balas** hanya
+  membagi yang membalas dengan yang membalas ditambah yang tidak membalas.
+- **Periode sebelumnya** dihitung ulang saat laporan dibuat, jadi balasan yang datang belakangan ikut masuk. Angka
+  minggu lalu di laporan lama tidak berubah.
+- **Tanpa WhatsApp:** nomor yang dicek (Cek nomor, chat baru, atau kirim terjadwal) pada periode dan tidak terdaftar.
+  Disimpan satu baris per (staf, nomor); mengecek ulang menimpa hasil lama, jadi angka periode lama bisa berubah bila
+  nomornya dicek lagi. Nomor yang tidak pernah dicek tidak terhitung.
+- **Dilewati/gagal:** penerima kirim terjadwal yang dilewati karena daftar larangan atau permintaan berhenti, dan yang
+  gagal terkirim selain tanpa WhatsApp. Pembatalan manual tidak dihitung.
+- **Berminat (AI):** dari yang membalas dan sudah dibaca AI, berapa yang tahapnya Tertarik, Mempertimbangkan, atau Siap
+  daftar. Tahapnya terkini, bukan saat membalas.
+- Nomor yang sama pada dua staf dihitung di masing-masing staf; total adalah jumlahnya.
+
+### Kecepatan membalas, tindak lanjut, dan kirim terjadwal
+
+Ketiganya hitungan kode, tanpa AI.
+
+- **Kecepatan membalas pelanggan:** tiap pesan pelanggan yang menunggu dan dibalas staf pada periode dihitung sekali, ke
+  salah satu kelompok: sampai 5 menit, 5 menit sampai 1 jam, 1 sampai 24 jam, atau lebih dari 24 jam. Jam dinding, jadi
+  malam dan hari libur ikut. Yang belum dibalas tidak masuk di sini; lihat daftar Belum dibalas.
+- **Tindak lanjut:** dari nomor yang tidak membalas dalam 3 hari, berapa kali staf menghubungi lagi dalam 3 hari itu:
+  tanpa tindak lanjut, 1 kali, atau 2 kali atau lebih. Pesan staf yang berjarak kurang dari 6 jam dari pesan sebelumnya
+  (`FOLLOW_UP_GAP_MS`, mis. suara lalu teks pada kirim terjadwal) dianggap satu kontak. Yang masih menunggu tidak dinilai.
+- **Tingkat balas per kirim terjadwal:** untuk tiap kiriman yang terkirim pada periode (20 terbanyak), berapa penerima
+  yang membalas dalam 3 hari sejak pesan terkirim. Balasan dicari di percakapan staf yang sama dengan nomor telepon yang
+  sama; kontak yang tersimpan tanpa nomor telepon tidak bisa dicocokkan dan dihitung tidak membalas, jadi angkanya bisa
+  lebih rendah dari kenyataan. Kiriman yang sama dengan pesan berbeda dihitung terpisah.
+
+Hasil cek nomor disimpan di tabel `whatsapp_number_checks` (nomor, terdaftar atau tidak, waktu cek) sampai pemiliknya
+dihapus. Setelah deploy: `pnpm db:deploy` (migrasi `20261216090000_whatsapp_number_checks`; nomor yang dulu gagal
+karena tidak terdaftar ikut diisikan) lalu restart API.
 
 ## Analisis isi chat (mati secara default)
 

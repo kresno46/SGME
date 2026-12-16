@@ -335,20 +335,57 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         this.prisma.doNotContactEntry.count({
           where: { channel: 'PHONE', createdAt: within(p.from, p) },
         });
-      const [dnc, optCurrent, optPrevious, sent, failed] = await Promise.all([
-        this.prisma.doNotContactEntry.findMany({
-          where: { channel: 'PHONE' },
-          select: { valueNormalized: true },
-        }),
-        optOutCount(current),
-        optOutCount(previous),
-        this.prisma.whatsappBroadcastRecipient.count({
-          where: { status: 'SENT', sentAt: within(from, current) },
-        }),
-        this.prisma.whatsappBroadcastRecipient.count({
-          where: { status: 'FAILED', createdAt: within(from, current) },
-        }),
-      ]);
+      const reachOf = async (p: Period) => {
+        const [checks, recipients] = await Promise.all([
+          this.prisma.whatsappNumberCheck.findMany({
+            where: { checkedAt: within(p.from, p) },
+            select: { ownerId: true, registered: true },
+          }),
+          this.prisma.whatsappBroadcastRecipient.findMany({
+            where: {
+              createdAt: within(p.from, p),
+              OR: [
+                { status: 'SKIPPED', reason: { in: ['dnc', 'opt_out'] } },
+                { status: 'FAILED', reason: { not: 'not_registered' } },
+              ],
+            },
+            select: { status: true, broadcast: { select: { ownerId: true } } },
+          }),
+        ]);
+        return {
+          checks,
+          blocked: recipients.map((r) => ({
+            ownerId: r.broadcast.ownerId,
+            kind: r.status === 'SKIPPED' ? ('skipped' as const) : ('failed' as const),
+          })),
+        };
+      };
+      const [dnc, optCurrent, optPrevious, sent, failed, reachNow, reachBefore, users, sentTo] =
+        await Promise.all([
+          this.prisma.doNotContactEntry.findMany({
+            where: { channel: 'PHONE' },
+            select: { valueNormalized: true },
+          }),
+          optOutCount(current),
+          optOutCount(previous),
+          this.prisma.whatsappBroadcastRecipient.count({
+            where: { status: 'SENT', sentAt: within(from, current) },
+          }),
+          this.prisma.whatsappBroadcastRecipient.count({
+            where: { status: 'FAILED', createdAt: within(from, current) },
+          }),
+          reachOf(current),
+          reachOf(previous),
+          this.prisma.user.findMany({ select: { id: true, name: true } }),
+          this.prisma.whatsappBroadcastRecipient.findMany({
+            where: { status: 'SENT', sentAt: within(from, current) },
+            select: {
+              phone: true,
+              sentAt: true,
+              broadcast: { select: { id: true, name: true, message: true, ownerId: true } },
+            },
+          }),
+        ]);
       const metrics = buildMetrics({
         conversations,
         current,
@@ -356,6 +393,25 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         optedOut: new Set(dnc.map((d) => d.valueNormalized)),
         optOuts: { current: optCurrent, previous: optPrevious },
         broadcast: { sent, failed },
+        reach: {
+          names: new Map(users.map((u) => [u.id, u.name])),
+          current: reachNow,
+          previous: reachBefore,
+          sent: sentTo.flatMap((r) =>
+            r.sentAt
+              ? [
+                  {
+                    broadcastId: r.broadcast.id,
+                    name: r.broadcast.name,
+                    message: r.broadcast.message,
+                    ownerId: r.broadcast.ownerId,
+                    phone: r.phone,
+                    sentAt: r.sentAt,
+                  },
+                ]
+              : [],
+          ),
+        },
         ai,
       });
 
@@ -590,6 +646,24 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       `ANGKA PERIODE SEBELUMNYA: ${JSON.stringify(m.previous)}`,
       `PERMINTAAN BERHENTI (ini/sebelumnya): ${m.optOuts.current}/${m.optOuts.previous}`,
       `KIRIM TERJADWAL: ${m.broadcast.sent} terkirim, ${m.broadcast.failed} gagal`,
+      ...(m.outreach
+        ? [
+            `JANGKAUAN NOMOR (balasan dihitung dalam 3 hari; waiting = batasnya belum lewat) ini/sebelumnya: ${JSON.stringify(m.outreach.current)} / ${JSON.stringify(m.outreach.previous)}`,
+            ...m.outreach.staff.map(
+              ({ userId: _, name, ...t }) =>
+                `JANGKAUAN ${staffCode.get(name) ?? 'Staf ?'}: ${JSON.stringify(t)}`,
+            ),
+          ]
+        : []),
+      ...(m.replySpeed
+        ? [
+            `SEBARAN WAKTU BALAS (jumlah balasan: sampai 5 menit / 5-60 menit / 1-24 jam / lebih dari 24 jam): ${JSON.stringify(m.replySpeed.total)}`,
+            ...m.replySpeed.staff.map(
+              ({ userId: _, name, ...t }) =>
+                `SEBARAN ${staffCode.get(name) ?? 'Staf ?'}: ${JSON.stringify(t)}`,
+            ),
+          ]
+        : []),
       'PER STAF:',
       ...m.staff.map(({ userId: _, name, ...t }) => `${staffCode.get(name)}: ${JSON.stringify(t)}`),
       `TAHAP PELANGGAN: ${JSON.stringify(m.stages)}`,

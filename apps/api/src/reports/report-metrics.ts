@@ -4,7 +4,14 @@ import {
   detectProhibitedClaims,
   isExplicitOptOut,
 } from '@smge/shared';
-import type { ReportChatRef, ReportMetrics, ReportTotals } from '@smge/types';
+import type {
+  ReportCampaign,
+  ReportChatRef,
+  ReportMetrics,
+  ReportOutreach,
+  ReportReplySpeed,
+  ReportTotals,
+} from '@smge/types';
 
 /** Perhitungan angka laporan: fungsi murni tanpa database dan tanpa AI. */
 
@@ -15,6 +22,10 @@ export const UNANSWERED_LOOKBACK_MS = 30 * DAY_MS;
 /** Prospek dianggap dingin setelah tidak ada pesan selama ini, sampai batas COLD_LOOKBACK_MS */
 export const COLD_MS = 7 * DAY_MS;
 export const COLD_LOOKBACK_MS = 90 * DAY_MS;
+/** Balasan dihitung bila datang dalam waktu ini sejak pesan pertama staf */
+export const REPLY_WINDOW_MS = 3 * DAY_MS;
+/** Pesan staf yang berjarak kurang dari ini dari pesan sebelumnya dianggap satu kontak (mis. suara lalu teks), bukan tindak lanjut */
+export const FOLLOW_UP_GAP_MS = 6 * 3_600_000;
 /** Tahap yang berurutan. MENOLAK dan BUKAN_PROSPEK adalah jalan keluar, bukan tahap lanjutan. */
 const PATH: string[] = CHAT_STAGES.slice(0, CHAT_STAGES.indexOf('SIAP_DAFTAR') + 1);
 
@@ -179,6 +190,209 @@ function coldLeads(
 const STAGE_HEAT: Record<string, number> = { SIAP_DAFTAR: 3, MEMPERTIMBANGKAN: 2, TERTARIK: 1 };
 const INTEREST_HEAT: Record<string, number> = { HIGH: 2, MEDIUM: 1, LOW: 0 };
 
+/** Hasil cek nomor WhatsApp, satu baris per (staf, nomor). */
+export interface NumberCheck {
+  ownerId: string;
+  registered: boolean;
+}
+/** Penerima kirim terjadwal yang tidak jadi terkirim, selain karena nomor tanpa WhatsApp. */
+export interface BlockedRecipient {
+  ownerId: string;
+  kind: 'skipped' | 'failed';
+}
+
+const INTERESTED = new Set(['TERTARIK', 'MEMPERTIMBANGKAN', 'SIAP_DAFTAR']);
+const emptyOutreach = (): ReportOutreach => ({
+  contacted: 0,
+  replied: 0,
+  waiting: 0,
+  notReplied: 0,
+  lateReplies: 0,
+  medianReplyMinutes: null,
+  interested: 0,
+  analyzedReplies: 0,
+  noFollowUp: 0,
+  followedOnce: 0,
+  followedMore: 0,
+  checked: 0,
+  notOnWhatsapp: 0,
+  skipped: 0,
+  failed: 0,
+});
+
+/** Berapa kali staf menghubungi lagi dalam batas balasan setelah pesan pertamanya. */
+function followUps(msgs: ReportMessage[], first: ReportMessage): number {
+  const end = first.sentAt.getTime() + REPLY_WINDOW_MS;
+  let last = first.sentAt.getTime();
+  let n = 0;
+  for (const m of msgs) {
+    const t = m.sentAt.getTime();
+    if (m.direction !== 'OUTBOUND' || t <= first.sentAt.getTime()) continue;
+    if (t > end) break;
+    if (t - last >= FOLLOW_UP_GAP_MS) {
+      n++;
+      last = t;
+    }
+  }
+  return n;
+}
+
+/**
+ * Jangkauan nomor untuk satu periode. Yang dihitung adalah percakapan yang pesan pertamanya (yang terkirim) dikirim staf
+ * pada periode itu; pelanggan yang menghubungi duluan bukan jangkauan. Batas balasan dihitung sampai `asOf`, jadi
+ * kelompok yang batasnya belum lewat masuk "waiting", bukan "tidak membalas".
+ */
+export function outreach(input: {
+  conversations: Conversation[];
+  period: Period;
+  asOf: Date;
+  checks: NumberCheck[];
+  blocked: BlockedRecipient[];
+  names: Map<string, string>;
+}): { total: ReportOutreach; staff: Array<ReportOutreach & { userId: string; name: string }> } {
+  const { period: p, asOf } = input;
+  const byOwner = new Map<string, ReportOutreach>();
+  const minutes = new Map<string, number[]>();
+  const of = (id: string) => {
+    let o = byOwner.get(id);
+    if (!o) byOwner.set(id, (o = emptyOutreach()));
+    return o;
+  };
+
+  for (const c of input.conversations) {
+    if (!inWindow(c.firstAt, p)) continue;
+    const msgs = c.messages.filter(delivered);
+    const first = msgs[0];
+    if (first?.direction !== 'OUTBOUND') continue;
+    const reply = msgs.find((m) => m.direction === 'INBOUND' && m.sentAt > first.sentAt);
+    const wait = reply ? reply.sentAt.getTime() - first.sentAt.getTime() : null;
+    const o = of(c.ownerId);
+    o.contacted++;
+    if (wait !== null && wait <= REPLY_WINDOW_MS) {
+      o.replied++;
+      minutes.set(c.ownerId, [...(minutes.get(c.ownerId) ?? []), wait / 60_000]);
+      if (c.insight) {
+        o.analyzedReplies++;
+        if (INTERESTED.has(c.insight.stage)) o.interested++;
+      }
+    } else if (wait === null && asOf.getTime() < first.sentAt.getTime() + REPLY_WINDOW_MS) {
+      o.waiting++;
+    } else {
+      o.notReplied++;
+      if (wait !== null) o.lateReplies++;
+      const n = followUps(msgs, first);
+      if (n === 0) o.noFollowUp++;
+      else if (n === 1) o.followedOnce++;
+      else o.followedMore++;
+    }
+  }
+  for (const c of input.checks) {
+    const o = of(c.ownerId);
+    o.checked++;
+    if (!c.registered) o.notOnWhatsapp++;
+  }
+  for (const b of input.blocked) of(b.ownerId)[b.kind]++;
+
+  const total = emptyOutreach();
+  const staff = [...byOwner].map(([userId, o]) => {
+    o.medianReplyMinutes = median(minutes.get(userId) ?? []);
+    for (const k of Object.keys(total) as Array<keyof ReportOutreach>)
+      if (k !== 'medianReplyMinutes') total[k] += o[k] as number;
+    return { userId, name: input.names.get(userId) ?? 'Staf', ...o };
+  });
+  total.medianReplyMinutes = median([...minutes.values()].flat());
+  staff.sort((a, b) => b.contacted - a.contacted || a.name.localeCompare(b.name));
+  return { total, staff };
+}
+
+const speedBucket = (minutes: number): keyof ReportReplySpeed =>
+  minutes <= 5
+    ? 'within5'
+    : minutes <= 60
+      ? 'within60'
+      : minutes <= 1440
+        ? 'within1440'
+        : 'over1440';
+
+/** Sebaran waktu staf membalas pelanggan: tiap pesan pelanggan yang menunggu dihitung sekali, per kelompok waktu. */
+export function replySpeed(
+  convs: Conversation[],
+  p: Period,
+  names: Map<string, string>,
+): NonNullable<ReportMetrics['replySpeed']> {
+  const empty = (): ReportReplySpeed => ({ within5: 0, within60: 0, within1440: 0, over1440: 0 });
+  const total = empty();
+  const byOwner = new Map<string, ReportReplySpeed>();
+  for (const c of convs) {
+    for (const m of replyMinutes(c, p)) {
+      const b = speedBucket(m);
+      total[b]++;
+      const o = byOwner.get(c.ownerId) ?? empty();
+      o[b]++;
+      byOwner.set(c.ownerId, o);
+    }
+  }
+  const sum = (r: ReportReplySpeed) => r.within5 + r.within60 + r.within1440 + r.over1440;
+  const staff = [...byOwner]
+    .map(([userId, r]) => ({ userId, name: names.get(userId) ?? 'Staf', ...r }))
+    .sort((a, b) => sum(b) - sum(a) || a.name.localeCompare(b.name));
+  return { total, staff };
+}
+
+/** Penerima kirim terjadwal yang terkirim pada periode, untuk menghitung tingkat balas per kiriman. */
+export interface SentRecipient {
+  broadcastId: string;
+  name: string;
+  message: string;
+  ownerId: string;
+  phone: string;
+  sentAt: Date;
+}
+
+/** Tingkat balas per kirim terjadwal; balasan dicari di percakapan staf yang sama dengan nomor yang sama. */
+export function campaigns(
+  sent: SentRecipient[],
+  convs: Conversation[],
+  asOf: Date,
+  names: Map<string, string>,
+): ReportCampaign[] {
+  const byKey = new Map<string, Conversation>();
+  for (const c of convs) if (c.phone) byKey.set(`${c.ownerId}:${c.phone}`, c);
+  const out = new Map<string, ReportCampaign>();
+  for (const r of sent) {
+    const row =
+      out.get(r.broadcastId) ??
+      ({
+        broadcastId: r.broadcastId,
+        name: r.name,
+        message: r.message.slice(0, 160),
+        staffName: names.get(r.ownerId) ?? 'Staf',
+        sent: 0,
+        replied: 0,
+        waiting: 0,
+        notReplied: 0,
+      } satisfies ReportCampaign);
+    out.set(r.broadcastId, row);
+    row.sent++;
+    const end = r.sentAt.getTime() + REPLY_WINDOW_MS;
+    const replied = byKey
+      .get(`${r.ownerId}:${r.phone}`)
+      ?.messages.some(
+        (m) =>
+          m.direction === 'INBOUND' &&
+          delivered(m) &&
+          m.sentAt > r.sentAt &&
+          m.sentAt.getTime() <= end,
+      );
+    if (replied) row.replied++;
+    else if (asOf.getTime() < end) row.waiting++;
+    else row.notReplied++;
+  }
+  return [...out.values()]
+    .sort((a, b) => b.sent - a.sent || a.name.localeCompare(b.name))
+    .slice(0, 20);
+}
+
 export function buildMetrics(input: {
   conversations: Conversation[];
   current: Period;
@@ -186,6 +400,12 @@ export function buildMetrics(input: {
   optedOut: Set<string>;
   optOuts: ReportMetrics['optOuts'];
   broadcast: ReportMetrics['broadcast'];
+  reach: {
+    names: Map<string, string>;
+    current: { checks: NumberCheck[]; blocked: BlockedRecipient[] };
+    previous: { checks: NumberCheck[]; blocked: BlockedRecipient[] };
+    sent: SentRecipient[];
+  };
   ai: ReportMetrics['ai'];
 }): ReportMetrics {
   const { conversations: convs, current, previous, optedOut } = input;
@@ -276,6 +496,26 @@ export function buildMetrics(input: {
     stages,
     objections,
     claims,
+    outreach: (() => {
+      // Minggu lalu diukur sampai sekarang agar balasan yang datang belakangan ikut terhitung.
+      const now = outreach({
+        conversations: convs,
+        period: current,
+        asOf: current.asOf,
+        names: input.reach.names,
+        ...input.reach.current,
+      });
+      const before = outreach({
+        conversations: convs,
+        period: previous,
+        asOf: current.asOf,
+        names: input.reach.names,
+        ...input.reach.previous,
+      });
+      return { current: now.total, previous: before.total, staff: now.staff };
+    })(),
+    replySpeed: replySpeed(convs, current, input.reach.names),
+    campaigns: campaigns(input.reach.sent, convs, current.asOf, input.reach.names),
     funnel: buildFunnel(active, current.asOf),
     cold: coldLeads(convs, current.asOf, optedOut),
     ai: input.ai,

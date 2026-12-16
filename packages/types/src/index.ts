@@ -1005,6 +1005,61 @@ export interface ReportChatRef {
   openable: boolean;
 }
 
+/** Jangkauan nomor: dari nomor yang dihubungi staf, berapa yang membalas. Satu nomor dihitung sekali per staf. */
+export interface ReportOutreach {
+  /** Nomor yang pesan pertamanya dikirim staf pada periode (bukan pelanggan yang menghubungi duluan) */
+  contacted: number;
+  /** Membalas dalam 3 hari sejak pesan pertama */
+  replied: number;
+  /** Belum membalas dan batas 3 harinya belum lewat */
+  waiting: number;
+  /** Batas 3 hari lewat tanpa balasan */
+  notReplied: number;
+  /** Bagian dari notReplied yang akhirnya membalas setelah lewat 3 hari */
+  lateReplies: number;
+  /** Median menit dari pesan pertama sampai balasan pertama, hanya yang membalas dalam 3 hari */
+  medianReplyMinutes: number | null;
+  /** Dari replied yang sudah dibaca AI: berapa yang berminat (tertarik, mempertimbangkan, siap daftar) */
+  interested: number;
+  /** Dari replied: berapa yang sudah dibaca AI. 0 = penilaian minat belum ada. */
+  analyzedReplies: number;
+  /** Dari notReplied: berapa kali staf menghubungi lagi dalam 3 hari (pesan berjarak 6 jam atau lebih dihitung terpisah) */
+  noFollowUp: number;
+  followedOnce: number;
+  followedMore: number;
+  /** Nomor yang dicek ada atau tidaknya di WhatsApp pada periode */
+  checked: number;
+  notOnWhatsapp: number;
+  /** Penerima kirim terjadwal yang dilewati karena daftar larangan atau berhenti */
+  skipped: number;
+  /** Penerima kirim terjadwal yang gagal terkirim (tidak termasuk nomor tanpa WhatsApp) */
+  failed: number;
+}
+
+/** Jumlah balasan staf menurut lama pelanggan menunggu; tiap balasan masuk tepat satu kelompok. */
+export interface ReportReplySpeed {
+  /** Sampai 5 menit */
+  within5: number;
+  /** Lebih dari 5 menit sampai 1 jam */
+  within60: number;
+  /** Lebih dari 1 jam sampai 24 jam */
+  within1440: number;
+  over1440: number;
+}
+
+/** Tingkat balas satu kirim terjadwal. Hanya nomor yang cocok dengan percakapan staf yang tercatat balasannya. */
+export interface ReportCampaign {
+  broadcastId: string;
+  name: string;
+  /** Awal isi pesan, untuk membedakan kiriman bernama sama */
+  message: string;
+  staffName: string;
+  sent: number;
+  replied: number;
+  waiting: number;
+  notReplied: number;
+}
+
 export interface ReportMetrics {
   current: ReportTotals;
   previous: ReportTotals;
@@ -1032,6 +1087,20 @@ export interface ReportMetrics {
     rejected: number;
     notProspect: number;
   };
+  /** Tidak ada pada laporan yang dibuat sebelum jangkauan nomor tersedia */
+  outreach?: {
+    current: ReportOutreach;
+    /** Minggu lalu, dihitung ulang saat laporan ini dibuat sehingga balasan yang datang belakangan ikut terhitung */
+    previous: ReportOutreach;
+    staff: Array<ReportOutreach & { userId: string; name: string }>;
+  };
+  /** Tidak ada pada laporan yang dibuat sebelum sebaran waktu balas tersedia */
+  replySpeed?: {
+    total: ReportReplySpeed;
+    staff: Array<ReportReplySpeed & { userId: string; name: string }>;
+  };
+  /** Kirim terjadwal yang terkirim pada periode, terbanyak dulu (maks. 20). Tidak ada pada laporan lama. */
+  campaigns?: ReportCampaign[];
   /** Prospek yang sudah lama tidak ada pesan. Tidak ada pada laporan lama. */
   cold?: {
     total: number;

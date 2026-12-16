@@ -162,6 +162,124 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(r.metrics.stages).toEqual([{ stage: 'BARU', count: 1 }]);
     expect(r.metrics.ai.note).toContain('belum dinyalakan');
     expect(fake.requests).toHaveLength(0);
+    // Hanya Tono yang dihubungi duluan oleh staf; Budi dan Sari yang menghubungi lebih dulu.
+    expect(r.metrics.outreach.current).toMatchObject({ contacted: 1, replied: 0, notReplied: 1 });
+    // Budi dibalas 10 menit: satu-satunya balasan staf pada periode.
+    expect(r.metrics.replySpeed.total).toEqual({
+      within5: 0,
+      within60: 1,
+      within1440: 0,
+      over1440: 0,
+    });
+    expect(r.metrics.replySpeed.staff).toMatchObject([{ userId: operatorId, within60: 1 }]);
+    // Tono dikirimi sekali dan tidak pernah ditindaklanjuti.
+    expect(r.metrics.outreach.current).toMatchObject({ noFollowUp: 1, followedOnce: 0 });
+  });
+
+  it('jangkauan nomor: dibalas dalam 3 hari, menunggu, tanpa WhatsApp, dan dilewati dihitung per staf', async () => {
+    const live = await session('s1');
+    await chat(live.id, '6281500000001', 'Dewi', [
+      ['OUTBOUND', '2026-11-03T09:00:00', 'Halo Dewi'],
+      ['INBOUND', '2026-11-03T11:00:00', 'Ya, kenapa?'],
+    ]);
+    await chat(live.id, '6281500000002', 'Eko', [
+      ['OUTBOUND', '2026-11-02T09:00:00', 'Halo Eko'],
+      ['INBOUND', '2026-11-08T09:00:00', 'Baru lihat'],
+    ]);
+    await chat(live.id, '6281500000003', 'Fani', [
+      ['OUTBOUND', '2026-11-08T22:00:00', 'Halo Fani'],
+    ]);
+    await prisma.whatsappNumberCheck.createMany({
+      data: [
+        {
+          ownerId: operatorId,
+          phone: '6281600000001',
+          registered: false,
+          checkedAt: at('2026-11-05T10:00:00'),
+        },
+        {
+          ownerId: operatorId,
+          phone: '6281600000002',
+          registered: true,
+          checkedAt: at('2026-11-05T10:00:00'),
+        },
+        {
+          ownerId: operatorId,
+          phone: '6281600000003',
+          registered: false,
+          checkedAt: at('2026-10-20T10:00:00'),
+        },
+      ],
+    });
+    const b = await prisma.whatsappBroadcast.create({
+      data: {
+        ownerId: operatorId,
+        sessionId: live.id,
+        name: 'Uji',
+        message: 'Halo',
+        consentConfirmedAt: at('2026-11-04T00:00:00'),
+        createdAt: at('2026-11-04T00:00:00'),
+      },
+    });
+    const recipient = (phone: string, status: 'SKIPPED' | 'FAILED', reason: string) => ({
+      broadcastId: b.id,
+      phone,
+      status,
+      reason,
+      createdAt: at('2026-11-04T00:00:00'),
+    });
+    await prisma.whatsappBroadcastRecipient.createMany({
+      data: [
+        recipient('6281700000001', 'SKIPPED', 'dnc'),
+        recipient('6281700000002', 'SKIPPED', 'cancelled'),
+        recipient('6281700000003', 'FAILED', 'send_failed:timeout'),
+        recipient('6281700000004', 'FAILED', 'not_registered'),
+      ],
+    });
+    await prisma.whatsappBroadcastRecipient.createMany({
+      data: [
+        {
+          ...recipient('6281500000001', 'SKIPPED', ''),
+          status: 'SENT',
+          reason: null,
+          sentAt: at('2026-11-03T09:00:00'),
+        },
+        {
+          ...recipient('6281500000003', 'SKIPPED', ''),
+          status: 'SENT',
+          reason: null,
+          sentAt: at('2026-11-08T22:00:00'),
+        },
+      ],
+    });
+
+    const r = await weekly();
+    const o = r.metrics.outreach;
+    // Fani dikirimi 9 jam sebelum laporan dibuat: batas 3 harinya belum lewat.
+    expect(o.current).toMatchObject({
+      contacted: 3,
+      replied: 1,
+      waiting: 1,
+      notReplied: 1,
+      lateReplies: 1,
+      medianReplyMinutes: 120,
+      checked: 2,
+      notOnWhatsapp: 1,
+      skipped: 1,
+      failed: 1,
+    });
+    expect(o.staff).toHaveLength(1);
+    expect(r.metrics.campaigns).toEqual([
+      expect.objectContaining({
+        name: 'Uji',
+        staffName: expect.any(String),
+        sent: 2,
+        replied: 1,
+        waiting: 1,
+        notReplied: 0,
+      }),
+    ]);
+    expect(o.staff[0]).toMatchObject({ userId: operatorId, contacted: 3, replied: 1 });
   });
 
   it('hanya Super Admin yang boleh membuka, membuat, dan mengubah pengaturan laporan', async () => {

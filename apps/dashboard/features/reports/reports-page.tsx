@@ -2,7 +2,10 @@
 
 import { CHAT_OBJECTION_LABELS, CHAT_STAGE_LABELS, reportCreateSchema } from '@smge/shared';
 import type {
+  ReportCampaign,
   ReportChatRef,
+  ReportOutreach,
+  ReportReplySpeed,
   ReportDetailDto,
   ReportDto,
   ReportMetrics,
@@ -228,6 +231,260 @@ function Funnel({ funnel }: { funnel: NonNullable<ReportMetrics['funnel']> }) {
   );
 }
 
+type Outreach = NonNullable<ReportMetrics['outreach']>;
+
+/** Tingkat balas hanya dari kelompok yang batas 3 harinya sudah lewat; yang masih menunggu belum boleh dihitung gagal. */
+const replyRate = (o: ReportOutreach) => {
+  const closed = o.replied + o.notReplied;
+  return closed ? `${Math.round((o.replied / closed) * 100)}%` : '-';
+};
+
+function OutreachSection({ outreach }: { outreach: Outreach }) {
+  const { current: o, previous: p } = outreach;
+  const cards: Array<[string, string | number, string]> = [
+    ['Nomor dihubungi', o.contacted, `Sebelumnya: ${p.contacted}`],
+    [
+      'Membalas dalam 3 hari',
+      o.replied,
+      `Tingkat balas ${replyRate(o)} (sebelumnya ${replyRate(p)})`,
+    ],
+    ['Masih menunggu balasan', o.waiting, 'Batas 3 harinya belum lewat'],
+    [
+      'Tidak membalas',
+      o.notReplied,
+      o.lateReplies ? `${o.lateReplies} membalas setelah 3 hari` : 'Lewat 3 hari tanpa balasan',
+    ],
+    [
+      'Tidak punya WhatsApp',
+      o.notOnWhatsapp,
+      `Dari ${o.checked} nomor yang dicek (sebelumnya ${p.notOnWhatsapp} dari ${p.checked})`,
+    ],
+    [
+      'Dilewati atau gagal kirim',
+      o.skipped + o.failed,
+      `${o.skipped} dilewati (daftar larangan, berhenti), ${o.failed} gagal`,
+    ],
+  ];
+  return (
+    <Section title="Jangkauan nomor">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-3">
+        {cards.map(([label, value, note]) => (
+          <div key={label}>
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
+            <dd className="text-xs text-muted-foreground">{note}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 text-sm">
+        Median waktu sampai dibalas:{' '}
+        {o.medianReplyMinutes === null ? '-' : minutes(o.medianReplyMinutes)}.
+        {o.analyzedReplies > 0 &&
+          ` Berminat menurut AI: ${o.interested} dari ${o.analyzedReplies} balasan yang sudah dibaca.`}
+      </p>
+      {outreach.staff.length > 0 && (
+        <div className="mt-4 overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Staf</TableHead>
+                <TableHead>Dihubungi</TableHead>
+                <TableHead>Membalas</TableHead>
+                <TableHead>Tingkat balas</TableHead>
+                <TableHead>Menunggu</TableHead>
+                <TableHead>Tidak membalas</TableHead>
+                <TableHead>Median balas</TableHead>
+                <TableHead>Berminat (AI)</TableHead>
+                <TableHead>Tanpa WA</TableHead>
+                <TableHead>Dilewati</TableHead>
+                <TableHead>Gagal</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {outreach.staff.map((s) => (
+                <TableRow key={s.userId}>
+                  <TableCell className="font-medium">{s.name}</TableCell>
+                  <TableCell className="tabular-nums">{s.contacted}</TableCell>
+                  <TableCell className="tabular-nums">{s.replied}</TableCell>
+                  <TableCell className="tabular-nums">{replyRate(s)}</TableCell>
+                  <TableCell className="tabular-nums">{s.waiting}</TableCell>
+                  <TableCell className="tabular-nums">{s.notReplied}</TableCell>
+                  <TableCell className="tabular-nums">
+                    {s.medianReplyMinutes === null ? '-' : minutes(s.medianReplyMinutes)}
+                  </TableCell>
+                  <TableCell className="tabular-nums">
+                    {s.analyzedReplies ? `${s.interested} dari ${s.analyzedReplies}` : '-'}
+                  </TableCell>
+                  <TableCell className="tabular-nums">
+                    {s.notOnWhatsapp} dari {s.checked}
+                  </TableCell>
+                  <TableCell className="tabular-nums">{s.skipped}</TableCell>
+                  <TableCell className="tabular-nums">{s.failed}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      <p className="mt-4 max-w-prose text-xs text-muted-foreground">
+        Hanya nomor yang pesan pertamanya dikirim staf; pelanggan yang menghubungi duluan tidak
+        dihitung. Balasan apa pun dihitung bila datang dalam 3 hari. Tingkat balas hanya dari nomor
+        yang batas 3 harinya sudah lewat, jadi angka yang masih menunggu bisa berubah. Angka periode
+        sebelumnya dihitung ulang saat laporan ini dibuat. Tanpa WA adalah nomor yang dicek (Cek
+        nomor, chat baru, atau kirim terjadwal) pada periode ini.
+      </p>
+    </Section>
+  );
+}
+
+const percent = (part: number, whole: number) =>
+  whole ? `${Math.round((part / whole) * 100)}%` : '-';
+
+const SPEED: Array<[keyof ReportReplySpeed, string]> = [
+  ['within5', 'Sampai 5 menit'],
+  ['within60', '5 menit sampai 1 jam'],
+  ['within1440', '1 sampai 24 jam'],
+  ['over1440', 'Lebih dari 24 jam'],
+];
+
+function ReplySpeedSection({ speed }: { speed: NonNullable<ReportMetrics['replySpeed']> }) {
+  const sum = (r: ReportReplySpeed) => SPEED.reduce((n, [k]) => n + r[k], 0);
+  const rows = [{ userId: 'total', name: 'Semua staf', ...speed.total }, ...speed.staff];
+  if (sum(speed.total) === 0) return null;
+  return (
+    <Section title="Kecepatan membalas pelanggan">
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Staf</TableHead>
+              <TableHead>Balasan</TableHead>
+              {SPEED.map(([key, label]) => (
+                <TableHead key={key}>{label}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow
+                key={r.userId}
+                className={r.userId === 'total' ? 'font-semibold' : undefined}
+              >
+                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="tabular-nums">{sum(r)}</TableCell>
+                {SPEED.map(([key]) => (
+                  <TableCell key={key} className="tabular-nums">
+                    {r[key]} ({percent(r[key], sum(r))})
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="mt-3 max-w-prose text-xs text-muted-foreground">
+        Tiap pesan pelanggan yang dibalas staf dihitung sekali, diukur dari pesan pelanggan pertama
+        yang menunggu sampai balasan pertama staf. Waktu malam dan hari libur ikut dihitung. Yang
+        belum dibalas ada di daftar Belum dibalas.
+      </p>
+    </Section>
+  );
+}
+
+function FollowUpSection({ outreach }: { outreach: Outreach }) {
+  if (outreach.current.notReplied === 0) return null;
+  const rows = [
+    { userId: 'total', name: 'Semua staf', ...outreach.current },
+    ...outreach.staff.filter((s) => s.notReplied > 0),
+  ];
+  return (
+    <Section title="Tindak lanjut nomor yang tidak membalas">
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Staf</TableHead>
+              <TableHead>Tidak membalas</TableHead>
+              <TableHead>Tanpa tindak lanjut</TableHead>
+              <TableHead>1 kali</TableHead>
+              <TableHead>2 kali atau lebih</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow
+                key={r.userId}
+                className={r.userId === 'total' ? 'font-semibold' : undefined}
+              >
+                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="tabular-nums">{r.notReplied}</TableCell>
+                <TableCell className="tabular-nums">
+                  {r.noFollowUp} ({percent(r.noFollowUp, r.notReplied)})
+                </TableCell>
+                <TableCell className="tabular-nums">{r.followedOnce}</TableCell>
+                <TableCell className="tabular-nums">{r.followedMore}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="mt-3 max-w-prose text-xs text-muted-foreground">
+        Dari nomor yang tidak membalas dalam 3 hari: berapa kali staf menghubungi lagi dalam 3 hari
+        itu. Pesan yang berjarak kurang dari 6 jam dari pesan sebelumnya (misalnya suara lalu teks)
+        dianggap satu kontak.
+      </p>
+    </Section>
+  );
+}
+
+function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
+  if (!campaigns.length) return null;
+  return (
+    <Section title="Tingkat balas per kirim terjadwal">
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Kiriman</TableHead>
+              <TableHead>Staf</TableHead>
+              <TableHead>Terkirim</TableHead>
+              <TableHead>Membalas</TableHead>
+              <TableHead>Menunggu</TableHead>
+              <TableHead>Tidak membalas</TableHead>
+              <TableHead>Tingkat balas</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {campaigns.map((c) => (
+              <TableRow key={c.broadcastId}>
+                <TableCell className="max-w-xs">
+                  <span className="font-medium">{c.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground" title={c.message}>
+                    {c.message}
+                  </span>
+                </TableCell>
+                <TableCell>{c.staffName}</TableCell>
+                <TableCell className="tabular-nums">{c.sent}</TableCell>
+                <TableCell className="tabular-nums">{c.replied}</TableCell>
+                <TableCell className="tabular-nums">{c.waiting}</TableCell>
+                <TableCell className="tabular-nums">{c.notReplied}</TableCell>
+                <TableCell className="tabular-nums">
+                  {percent(c.replied, c.replied + c.notReplied)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="mt-3 max-w-prose text-xs text-muted-foreground">
+        Balasan dari nomor yang sama dalam 3 hari setelah pesan terkirim. Nomor yang tersimpan tanpa
+        nomor telepon (kontak berformat lain) tidak bisa dicocokkan, jadi dihitung tidak membalas.
+        Tingkat balas hanya dari yang batas 3 harinya sudah lewat.
+      </p>
+    </Section>
+  );
+}
+
 function Cold({ cold }: { cold: NonNullable<ReportMetrics['cold']> }) {
   return (
     <Section title={`Prospek dingin (${cold.total})`}>
@@ -370,6 +627,11 @@ function Detail({ report }: { report: ReportDetailDto }) {
           </div>
         </dl>
       </Card>
+
+      {m.outreach && <OutreachSection outreach={m.outreach} />}
+      {m.outreach && <FollowUpSection outreach={m.outreach} />}
+      {m.replySpeed && <ReplySpeedSection speed={m.replySpeed} />}
+      {m.campaigns && <CampaignSection campaigns={m.campaigns} />}
 
       {m.funnel && m.funnel.stages[0]!.reached > 0 && <Funnel funnel={m.funnel} />}
 
