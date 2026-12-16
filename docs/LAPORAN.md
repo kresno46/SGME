@@ -128,3 +128,45 @@ laporan, bulan berjalan, dan sejak awal. Angka diambil dari riwayat pemakaian AI
 - Pemakaian yang terjadi sebelum harga diisi dihitung dengan harga sekarang dan diberi tanda "perkiraan".
 - Satuannya dolar AS. Tagihan resmi tetap yang ada di akun penyedia AI.
 - Daftar per laporan memuat 50 laporan terbaru; angka total mencakup semuanya.
+
+## Mode AI dan tanpa AI
+
+Dua saklar mengatur AI di laporan:
+
+- **Server:** `REPORTS_AI_ENABLED` (default `false`). Selama `false`, pembuatan laporan tidak memanggil AI sama sekali, walau saklar "AI membaca isi chat" di halaman Laporan menyala. Setel `true` dan restart API supaya laporan yang dibuat boleh memakai AI.
+- **Tampilan:** `HIDE_REPORT_AI` di `apps/dashboard/lib/feature-flags.ts`. `true` menyembunyikan semua bagian AI di halaman (ringkasan, tahap pelanggan, keberatan, "berminat", kotak AI, dan tombol Buat laporan); `false` menampilkannya.
+
+Laporan langsung (di bawah) selalu tanpa AI. Bagian AI hanya terisi pada laporan tersimpan yang dibuat dengan kotak AI menyala, lewat tombol Buat laporan atau laporan mingguan Senin 06.00.
+
+### Membedakan laporan dengan AI dan tanpa AI
+
+Halaman Laporan punya dua tab:
+
+- **Langsung (tanpa AI):** pilih tanggal, angka muncul sendiri. Tidak pernah memuat bagian AI.
+- **Tersimpan (bisa dengan AI):** pembuat laporan, pilihan laporan, dan laporan yang dipilih (terbaru bila belum memilih). Tiap laporan membawa `withAi` dan `metrics.ai.enabled` dari API: `withAi` bernilai `true` hanya bila analisis AI benar-benar jalan (ada ringkasan atau chat yang dianalisis). Laporan lama tanpa `ai.enabled` dianggap dibuat dengan AI bila punya ringkasan atau chat terbaca.
+
+Penandanya:
+
+- Pilihan laporan menyebut `dengan AI` atau `tanpa AI`, dan banner di atas laporan memakai badge "Dengan AI" atau "Tanpa AI".
+- Pada laporan dengan AI, bagian dari AI diberi bingkai putus-putus dan badge "Ditulis AI" (ringkasan) atau "Dibaca AI" (corong, pelanggan prioritas, keberatan, tahap). Kolom dan kalimat "Berminat (AI)" juga hanya ada di sini.
+- Bagian lain dikelompokkan di bawah "Angka dari data chat" (dihitung kode); bagian AI di bawah "Analisis AI dari isi chat".
+- Bila AI dinyalakan tetapi gagal, laporan tetap berstatus tanpa AI dan catatan kegagalannya tampil di atas.
+
+## Laporan langsung
+
+Halaman Laporan membuka laporan langsung: tidak ada tombol "Buat laporan". Server menghitung angkanya saat halaman dibuka (`GET /reports/live?from=&to=`), dari data chat terkini, tanpa AI dan tanpa menyimpan apa pun. Bawaannya 7 hari terakhir (hari ini ikut) dibanding 7 hari sebelumnya; tanggal bisa diganti, dan halaman menyegarkan diri tiap menit. Unduh CSV untuk laporan langsung lewat `GET /reports/live/export?from=&to=`.
+
+Laporan tersimpan (mingguan Senin 06.00 WIB dan yang manual) tetap ada di pilihan "Laporan yang ditampilkan" dan menjadi sumber grafik tren. Tiap permintaan langsung membaca seluruh pesan periode itu ke memori, jadi cukup untuk puluhan ribu pesan; bila data membesar, hitung di SQL atau simpan hasilnya sebentar.
+
+## Susunan halaman
+
+Dari atas: Kesimpulan, angka utama, aktivitas pesan, jangkauan nomor, perlu tindakan, tabel per staf, kecepatan membalas, kirim terjadwal, prospek dingin, cara menghitung, lalu grafik tren.
+
+- **Kesimpulan** disusun kode (`buildInsights` di `packages/shared/src/report-insights.ts`) dengan aturan tetap, tanpa AI: peringatan dulu, lalu yang membaik, lalu catatan.
+- **Patokan** (`baselineOf`) adalah rata-rata sampai 4 laporan mingguan tersimpan sebelum periode yang dibuka. Tingkat balas dan median waktu balas dibandingkan dengan patokan itu; jumlah (nomor dihubungi, menunggu lebih dari 24 jam) dibandingkan dengan periode sebelumnya. Bila belum ada 2 laporan mingguan berisi jangkauan nomor, pembandingnya periode sebelumnya.
+- **Sampel kecil:** persentase dari kurang dari 10 nomor (`MIN_RATE_SAMPLE`) ditandai dan tidak dinilai. Staf ditandai "jauh di bawah tim" bila tingkat balasnya 15 poin atau lebih di bawah tim dengan sampel cukup.
+- Tabel per staf menggabungkan jangkauan, kecepatan balas, belum dikejar, chat menunggu, dan klaim terlarang; kolom chat aktif, chat baru, dan pesan per staf tetap ada di CSV.
+
+## Ritme harian dan jam sibuk
+
+Laporan memuat `activity`: per hari (WIB) jumlah nomor dihubungi, pesan masuk, dan pesan keluar, serta sebaran pesan masuk dan keluar menurut jam 0 sampai 23. Dashboard menampilkannya sebagai grafik kecil dengan skala sendiri-sendiri; rentang 3 jam tersibuk disorot dan masuk ke kalimat Kesimpulan bila pesan masuknya minimal 20. Hanya pesan terkirim di dalam periode yang dihitung, dan "dihubungi" memakai aturan jangkauan nomor yang sama. CSV memuat bagian AKTIVITAS PER HARI dan PESAN PER JAM. Laporan lama tidak punya data ini, jadi bagiannya tidak tampil.
