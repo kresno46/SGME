@@ -261,7 +261,8 @@ pesan dan tanpa memakai jatah chat baru. Dikirim per 20 nomor, berurutan dengan 
 progresnya tampil. Hasilnya: terdaftar, tidak terdaftar, atau belum dicek (bila WAHA gagal di tengah jalan, sisanya
 tidak dicoba). Daftar tidak berubah sendiri: nomor tidak terdaftar baru dihapus saat Anda menekan _Hapus … yang tidak
 terdaftar_. Ini bukan jaminan: saat giliran kirim, setiap nomor tetap dicek lagi. Nomor tidak masuk audit, hanya
-jumlahnya. Pengecekan beruntun ke banyak nomor yang tidak Anda kenal sendiri bisa terlihat mencurigakan bagi WhatsApp,
+jumlahnya. Hasil cek (terdaftar atau tidak, dan kapan) disimpan per pemilik nomor di `whatsapp_number_checks`
+sebagai dasar angka "tidak punya WA" di laporan; cek di chat baru dan kirim terjadwal ikut memperbaruinya. Pengecekan beruntun ke banyak nomor yang tidak Anda kenal sendiri bisa terlihat mencurigakan bagi WhatsApp,
 jadi pakai untuk daftar yang memang sudah Anda kenal.
 
 **Laporan:** tombol _Unduh laporan (CSV)_ di kartu pengiriman mengunduh nomor, nama, status (Terkirim, Gagal,

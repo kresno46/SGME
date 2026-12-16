@@ -318,6 +318,7 @@ model User {
   whatsappChats WhatsappChat[] @relation("WhatsappChatOwner")
   initiatedWhatsappChats WhatsappChat[] @relation("WhatsappChatInitiator")
   whatsappBroadcasts WhatsappBroadcast[]
+  whatsappNumberChecks WhatsappNumberCheck[]
   whatsappBroadcastAttachments WhatsappBroadcastAttachment[]
   outreachEmails OutreachEmail[]
   emailTemplates EmailOutreachTemplate[]
@@ -1039,6 +1040,21 @@ model WhatsappBroadcastRecipient {
   @@index([broadcastId, status])
   @@index([status, sentAt])
   @@map("whatsapp_broadcast_recipients")
+}
+
+/// Hasil terakhir cek "nomor ini punya WhatsApp atau tidak", per pemilik nomor. Dasar angka "tidak punya WA" di laporan.
+/// Diperbarui setiap kali nomor dicek, baik lewat Cek nomor, chat baru, maupun kirim terjadwal.
+model WhatsappNumberCheck {
+  id String @id @default(uuid()) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  /// Digit ternormalisasi (62812…)
+  phone String
+  registered Boolean
+  checkedAt DateTime @map("checked_at")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@unique([ownerId, phone])
+  @@index([checkedAt])
+  @@map("whatsapp_number_checks")
 }
 
 // ---------------------------------------------------------------------

@@ -365,10 +365,28 @@ export class WhatsappChatService {
     return new Promise<void>((r) => setTimeout(r, 100 + Math.random() * 150));
   }
 
+  /** Mencatat hasil cek nomor sebagai dasar angka "tidak punya WA" di laporan. Gagal mencatat tidak boleh menggagalkan cek. */
+  private async rememberChecks(
+    ownerId: string,
+    checks: Array<[phone: string, registered: boolean]>,
+  ) {
+    const checkedAt = new Date();
+    await Promise.all(
+      checks.map(([phone, registered]) =>
+        this.prisma.whatsappNumberCheck.upsert({
+          where: { ownerId_phone: { ownerId, phone } },
+          create: { ownerId, phone, registered, checkedAt },
+          update: { registered, checkedAt },
+        }),
+      ),
+    ).catch(() => undefined);
+  }
+
   /**
    * Mengecek sekelompok nomor terdaftar di WhatsApp atau tidak, tanpa membuat chat dan tanpa memakai jatah chat baru.
    * Berurutan dengan jeda kecil (pengecekan beruntun cepat sendiri bisa terlihat mencurigakan). Bila WAHA gagal,
-   * pengecekan berhenti dan sisanya `unchecked`. Nomor tidak dicatat di audit.
+   * pengecekan berhenti dan sisanya `unchecked`. Nomor tidak dicatat di audit, tetapi hasilnya disimpan per pemilik
+   * untuk laporan.
    */
   async checkNumbers(
     user: RequestUser,
@@ -399,6 +417,12 @@ export class WhatsappChatService {
         results.push({ phone, status: 'unchecked' });
       }
     }
+    await this.rememberChecks(
+      user.id,
+      results.flatMap((r) =>
+        r.status === 'unchecked' ? [] : [[r.phone, r.status === 'registered'] as [string, boolean]],
+      ),
+    );
     await this.audit.log({
       action: 'whatsapp.numbers.check',
       actor: user,
@@ -469,6 +493,7 @@ export class WhatsappChatService {
         `WAHA bermasalah (${e instanceof WahaError ? e.code : 'error'}).`,
       );
     }
+    await this.rememberChecks(user.id, [[phone, found.exists]]);
     if (!found.exists)
       throw new UnprocessableEntityException('Nomor ini tidak terdaftar di WhatsApp.');
 

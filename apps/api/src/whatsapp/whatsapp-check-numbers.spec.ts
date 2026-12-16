@@ -34,6 +34,7 @@ function setup(opts: {
         .fn()
         .mockResolvedValue(opts.owned === false ? null : { id: 's1', sessionName: 'u-1' }),
     },
+    whatsappNumberCheck: { upsert: jest.fn().mockResolvedValue({}) },
   };
   const audit = { log: jest.fn() };
   const svc = new TestService(prisma as never, audit as never, gw as never);
@@ -42,7 +43,7 @@ function setup(opts: {
 
 describe('WhatsappChatService.checkNumbers', () => {
   it('menandai terdaftar dan tidak, menormalkan, dan mendedupe nomor', async () => {
-    const { svc, gw } = setup({ exists: (p) => p !== '6281300000000' });
+    const { svc, gw, prisma } = setup({ exists: (p) => p !== '6281300000000' });
     const r = await svc.checkNumbers(
       user,
       's1',
@@ -55,10 +56,17 @@ describe('WhatsappChatService.checkNumbers', () => {
     ]);
     expect(gw.checkNumber).toHaveBeenCalledTimes(2);
     expect(svc.pauses).toBe(1); // jeda antar nomor, bukan sebelum yang pertama
+    const saved = prisma.whatsappNumberCheck.upsert.mock.calls.map(
+      ([a]) => [a.create.phone, a.create.registered] as const,
+    );
+    expect(saved).toEqual([
+      ['6281111111111', true],
+      ['6281300000000', false],
+    ]);
   });
 
   it('berhenti saat WAHA gagal: sisanya unchecked dan tidak dipanggil lagi', async () => {
-    const { svc, gw } = setup({
+    const { svc, gw, prisma } = setup({
       exists: (p) => (p === '6281222222222' ? new WahaError('http_500') : true),
     });
     const r = await svc.checkNumbers(
@@ -69,6 +77,7 @@ describe('WhatsappChatService.checkNumbers', () => {
     );
     expect(r.results.map((x) => x.status)).toEqual(['registered', 'unchecked', 'unchecked']);
     expect(gw.checkNumber).toHaveBeenCalledTimes(2);
+    expect(prisma.whatsappNumberCheck.upsert).toHaveBeenCalledTimes(1); // yang belum dicek tidak disimpan
   });
 
   it('audit hanya mencatat jumlah, tanpa nomor', async () => {
