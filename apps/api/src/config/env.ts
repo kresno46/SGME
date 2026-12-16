@@ -74,6 +74,8 @@ const envSchema = z.object({
   THROTTLE_TRACKING_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(120),
   /** WhatsApp lewat WAHA. Mati secara default; tiap user menautkan nomornya sendiri. */
   WAHA_ENABLED: bool,
+  /** Laporan CRM memanggil AI (analisis chat dan ringkasan). Mati secara default: laporan hanya berisi angka dari kode. */
+  REPORTS_AI_ENABLED: bool,
   /** Alamat WAHA dari sisi API; boleh internal, mis. http://waha:3000 */
   WAHA_BASE_URL: z
     .string()

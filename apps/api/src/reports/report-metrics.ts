@@ -7,6 +7,7 @@ import {
 import type {
   ReportCampaign,
   ReportChatRef,
+  ReportDay,
   ReportMetrics,
   ReportOutreach,
   ReportReplySpeed,
@@ -102,6 +103,36 @@ function replyMinutes(c: Conversation, p: Period): number[] {
     }
   }
   return out;
+}
+
+const WIB_OFFSET_MS = 7 * 3_600_000; // Asia/Jakarta tidak memakai jam musim panas
+const wibDay = (d: Date) => new Date(d.getTime() + WIB_OFFSET_MS).toISOString().slice(0, 10);
+const wibHour = (d: Date) => new Date(d.getTime() + WIB_OFFSET_MS).getUTCHours();
+
+/** Pesan dan nomor yang dihubungi per hari, serta sebaran pesan menurut jam, semuanya menurut WIB. */
+export function activity(convs: Conversation[], p: Period): NonNullable<ReportMetrics['activity']> {
+  const days = new Map<string, ReportDay>();
+  // Periode yang tidak berawal tepat tengah malam WIB tetap aman: hari yang belum ada dibuat saat dibutuhkan.
+  const bucket = (d: Date) => {
+    const day = wibDay(d);
+    let row = days.get(day);
+    if (!row) days.set(day, (row = { day, contacted: 0, inbound: 0, outbound: 0 }));
+    return row;
+  };
+  for (let t = p.from.getTime(); t < p.to.getTime(); t += DAY_MS) bucket(new Date(t));
+  const hours = { inbound: Array<number>(24).fill(0), outbound: Array<number>(24).fill(0) };
+  for (const c of convs) {
+    const msgs = c.messages.filter(delivered);
+    if (inWindow(c.firstAt, p) && msgs[0]?.direction === 'OUTBOUND')
+      bucket(msgs[0].sentAt).contacted++;
+    for (const m of msgs) {
+      if (!inWindow(m.sentAt, p)) continue;
+      const key = m.direction === 'INBOUND' ? 'inbound' : 'outbound';
+      bucket(m.sentAt)[key]++;
+      hours[key][wibHour(m.sentAt)]!++;
+    }
+  }
+  return { days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), hours };
 }
 
 export function totals(convs: Conversation[], p: Period, optedOut: Set<string>): ReportTotals {
@@ -534,6 +565,7 @@ export function buildMetrics(input: {
       };
     })(),
     replySpeed: replySpeed(convs, current, input.reach.names),
+    activity: activity(convs, current),
     campaigns: campaigns(input.reach.sent, convs, input.reach.asOf, input.reach.names),
     funnel: buildFunnel(active, current.asOf),
     cold: coldLeads(convs, current.asOf, optedOut),

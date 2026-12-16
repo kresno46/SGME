@@ -3,6 +3,7 @@ import { redactPersonalData } from '@smge/shared';
 import type { ReportMetrics } from '@smge/types';
 import type { LlmProvider, LlmRequest, LlmResponse } from '../src/ai/providers/llm-provider';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { env } from '../src/config/env';
 import { SettingsService } from '../src/common/settings.service';
 import { ReportsService } from '../src/reports/reports.service';
 import { createTestApp, loginAs, resetDatabase, Session, TEST_USERS } from './utils';
@@ -162,6 +163,7 @@ describe('Laporan untuk atasan (integration)', () => {
     // Tanpa balasan pelanggan = BARU, tanpa AI.
     expect(r.metrics.stages).toEqual([{ stage: 'BARU', count: 1 }]);
     expect(r.metrics.ai.note).toContain('belum dinyalakan');
+    expect(r).toMatchObject({ withAi: false, metrics: { ai: { enabled: false } } });
     expect(fake.requests).toHaveLength(0);
     // Hanya Tono yang dihubungi duluan oleh staf; Budi dan Sari yang menghubungi lebih dulu.
     expect(r.metrics.outreach.current).toMatchObject({ contacted: 1, replied: 0, notReplied: 1 });
@@ -333,6 +335,20 @@ describe('Laporan untuk atasan (integration)', () => {
       replied: 1,
     });
 
+    // Ritme harian dan per jam cocok dengan angka utama; hari tanpa pesan tetap ada.
+    const { days, hours } = r.metrics.activity;
+    const sum = (rows: Array<Record<string, number>>, k: string) =>
+      rows.reduce((t, x) => t + x[k]!, 0);
+    expect(days).toHaveLength(7);
+    expect(sum(days, 'inbound')).toBe(r.metrics.current.inbound);
+    expect(sum(days, 'outbound')).toBe(r.metrics.current.outbound);
+    expect(sum(days, 'contacted')).toBe(r.metrics.outreach.current.contacted);
+    expect(hours.inbound.reduce((t: number, v: number) => t + v, 0)).toBe(
+      r.metrics.current.inbound,
+    );
+    expect(hours.outbound.reduce((t: number, v: number) => t + v, 0)).toBe(
+      r.metrics.current.outbound,
+    );
     const trend = (await root.agent.get('/api/reports/trend').expect(200)).body;
     expect(trend).toHaveLength(1);
     expect(trend[0]).toMatchObject({
@@ -346,10 +362,35 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(res.headers['content-disposition']).toContain('laporan-2026-11-02.csv');
     expect(res.text).toContain('JANGKAUAN NOMOR');
     expect(res.text).toContain('PERLU DIKEJAR');
+    expect(res.text).toContain('AKTIVITAS PER HARI');
+    expect(res.text).toContain('PESAN PER JAM');
     // Nama yang diawali rumus diberi tanda kutip agar Excel tidak menjalankannya.
     expect(res.text).toContain(`'=HYPERLINK`);
     expect(res.text).not.toMatch(/(^|,)"?=HYPERLINK/m);
     expect(await prisma.auditLog.count({ where: { action: 'report.exported' } })).toBe(1);
+  });
+
+  it('laporan langsung: muncul tanpa tombol, angkanya sama dengan laporan tersimpan, tanpa AI dan tanpa menyimpan', async () => {
+    await seed();
+    await enableAi();
+    const query = '?from=2026-11-02&to=2026-11-08';
+    const live = (await root.agent.get(`/api/reports/live${query}`).expect(200)).body;
+    expect(await prisma.report.count()).toBe(0);
+    expect(fake.requests).toHaveLength(0);
+    expect(live).toMatchObject({ id: 'live', status: 'DONE', narrative: null });
+    expect(live.metrics.ai.note).toContain('belum dinyalakan');
+
+    const saved = await weekly();
+    expect(live.metrics.current).toEqual(saved.metrics.current);
+    expect(live.metrics.outreach.current).toEqual(saved.metrics.outreach.current);
+    expect(live.metrics.replySpeed).toEqual(saved.metrics.replySpeed);
+
+    const csv = await root.agent.get(`/api/reports/live/export${query}`).expect(200);
+    expect(csv.text).toContain('JANGKAUAN NOMOR');
+    expect(csv.headers['content-disposition']).toContain('laporan-2026-11-02.csv');
+    await root.agent.get('/api/reports/live?from=2026-11-08&to=2026-11-02').expect(400);
+    await root.agent.get('/api/reports/live').expect(400);
+    await root.agent.get('/api/reports/live?from=2099-01-01&to=2099-01-07').expect(400);
   });
 
   it('hanya Super Admin yang boleh membuka, membuat, dan mengubah pengaturan laporan', async () => {
@@ -359,6 +400,8 @@ describe('Laporan untuk atasan (integration)', () => {
       await s.agent.get('/api/reports/settings').expect(403);
       await s.agent.get('/api/reports/costs').expect(403);
       await s.agent.get('/api/reports/trend').expect(403);
+      await s.agent.get('/api/reports/live?from=2026-11-02&to=2026-11-08').expect(403);
+      await s.agent.get('/api/reports/live/export?from=2026-11-02&to=2026-11-08').expect(403);
       await s.agent.get('/api/reports/5a6e4f2a-0f4b-4c55-9d6a-1d2f3a4b5c6d/export').expect(403);
       await s.agent
         .post('/api/reports')
@@ -403,7 +446,10 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(r.narrative.actions[0].who).toBe(staff);
     expect(r.metrics.hot.map((h: { contact: string }) => h.contact).sort()).toEqual(contacts);
     expect(r.metrics.objections).toEqual([{ objection: 'HARGA', count: 2 }]);
-    expect(r.metrics.ai).toMatchObject({ analyzed: 2, pending: 0, note: null });
+    expect(r.metrics.ai).toMatchObject({ analyzed: 2, pending: 0, note: null, enabled: true });
+    expect(r.withAi).toBe(true);
+    const listed = (await root.agent.get('/api/reports').expect(200)).body;
+    expect(listed[0].withAi).toBe(true);
     expect(await prisma.aiInteraction.count({ where: { type: 'CHAT_INSIGHT' } })).toBe(2);
 
     fake.requests = [];
@@ -503,6 +549,22 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(await prisma.whatsappStageEvent.count()).toBe(3);
   });
 
+  it('saklar server REPORTS_AI_ENABLED mati: AI tidak dipanggil walau saklar pengaturan menyala', async () => {
+    await seed();
+    await enableAi();
+    env().REPORTS_AI_ENABLED = false;
+    try {
+      const r = await weekly();
+      expect(r.status).toBe('DONE');
+      expect(r.narrative).toBeNull();
+      expect(r.metrics.ai).toMatchObject({ analyzed: 0, pending: 0 });
+      expect(r.metrics.outreach.current.contacted).toBe(1);
+      expect(fake.requests).toHaveLength(0);
+    } finally {
+      env().REPORTS_AI_ENABLED = true;
+    }
+  });
+
   it('AI gagal: laporan tetap jadi berisi angka, dengan keterangan', async () => {
     await seed();
     await enableAi();
@@ -512,6 +574,7 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(r.narrative).toBeNull();
     expect(r.metrics.current.activeChats).toBe(3);
     expect(r.metrics.ai).toMatchObject({ analyzed: 0, pending: 2 });
+    expect(r.withAi).toBe(false); // AI gagal: tidak ada hasil AI di laporan
     expect(r.metrics.ai.note).toBeTruthy();
   });
 

@@ -20,6 +20,7 @@ process.env.APP_PUBLIC_URL = 'http://dashboard.test';
 process.env.CONVERSION_API_SECRET = 'conversion-secret-untuk-test-0123456789';
 process.env.ATTRIBUTION_LOOKBACK_DAYS = '30';
 // WhatsApp (WAHA): gateway disuntikkan per test; konfigurasi ini hanya memenuhi validasi env
+process.env.REPORTS_AI_ENABLED = 'true';
 process.env.WAHA_ENABLED = 'true';
 process.env.WAHA_BASE_URL = 'http://waha.test:3000';
 process.env.WAHA_API_KEY = 'waha-api-key-untuk-test';

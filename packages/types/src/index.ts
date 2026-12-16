@@ -1047,6 +1047,16 @@ export interface ReportReplySpeed {
   over1440: number;
 }
 
+/** Satu hari (menurut WIB) pada periode laporan. */
+export interface ReportDay {
+  /** YYYY-MM-DD */
+  day: string;
+  /** Nomor yang pesan pertamanya sejak awal dikirim staf pada hari ini */
+  contacted: number;
+  inbound: number;
+  outbound: number;
+}
+
 /** Tingkat balas satu kirim terjadwal. Hanya nomor yang cocok dengan percakapan staf yang tercatat balasannya. */
 export interface ReportCampaign {
   broadcastId: string;
@@ -1122,6 +1132,12 @@ export interface ReportMetrics {
   };
   /** Kirim terjadwal yang terkirim pada periode, terbanyak dulu (maks. 20). Tidak ada pada laporan lama. */
   campaigns?: ReportCampaign[];
+  /** Ritme per hari dan per jam (WIB). Tidak ada pada laporan yang dibuat sebelum fitur ini. */
+  activity?: {
+    days: ReportDay[];
+    /** Jumlah pesan terkirim atau diterima menurut jam 0..23 */
+    hours: { inbound: number[]; outbound: number[] };
+  };
   /** Prospek yang sudah lama tidak ada pesan. Tidak ada pada laporan lama. */
   cold?: {
     total: number;
@@ -1129,7 +1145,8 @@ export interface ReportMetrics {
       ReportChatRef & { stage: string | null; lastAt: string; silent: 'PELANGGAN' | 'STAF' }
     >;
   };
-  ai: { analyzed: number; pending: number; note: string | null };
+  /** `enabled` = AI boleh dipakai saat laporan dibuat; kosong pada laporan lama */
+  ai: { analyzed: number; pending: number; note: string | null; enabled?: boolean };
 }
 
 export interface ReportNarrative {
@@ -1146,6 +1163,8 @@ export interface ReportDto {
   periodEnd: string;
   status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
   weekly: boolean;
+  /** Memuat ringkasan atau analisis AI. Laporan tanpa AI seluruhnya dihitung kode. */
+  withAi: boolean;
   errorMessage: string | null;
   createdAt: string;
   finishedAt: string | null;

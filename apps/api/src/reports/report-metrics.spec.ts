@@ -1,4 +1,11 @@
-import { campaigns, outreach, replySpeed, type Conversation, type Period } from './report-metrics';
+import {
+  activity,
+  campaigns,
+  outreach,
+  replySpeed,
+  type Conversation,
+  type Period,
+} from './report-metrics';
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -239,5 +246,40 @@ describe('campaigns', () => {
     expect(row).toMatchObject({ staffName: 'Ani', sent: 3, replied: 1, waiting: 0, notReplied: 2 });
     const [fresh] = campaigns([r('6283')], [], at(2 * D), new Map());
     expect(fresh).toMatchObject({ waiting: 1, notReplied: 0 });
+  });
+});
+
+describe('activity', () => {
+  it('menghitung per hari dan per jam menurut WIB, hanya pesan terkirim di dalam periode', () => {
+    // from = 07.00 WIB, jadi tiap hari berganti pukul 17.00 UTC.
+    const out = activity(
+      [
+        conv('a', [
+          ['OUT', 1 * H], // 08.00 WIB hari 1: nomor dihubungi
+          ['IN', 2 * H], // 09.00 WIB
+          ['OUT', 20 * H], // 03.00 WIB hari 2
+          ['OUT', 3 * H, 'FAILED'], // gagal: tidak dihitung
+          ['IN', 8 * D], // di luar periode
+        ]),
+        conv('b', [
+          ['IN', 1 * H],
+          ['OUT', 2 * H],
+        ]), // pelanggan yang menghubungi duluan: bukan nomor dihubungi
+      ],
+      period,
+    );
+    expect(out.days).toHaveLength(7);
+    expect(out.days.map((d) => d.day)[0]).toBe('2026-12-07');
+    expect(out.days[0]).toEqual({ day: '2026-12-07', contacted: 1, inbound: 2, outbound: 2 });
+    expect(out.days[1]).toMatchObject({ day: '2026-12-08', outbound: 1 });
+    expect(out.hours.inbound[8]).toBe(1);
+    expect(out.hours.inbound[9]).toBe(1);
+    expect(out.hours.outbound[8]).toBe(1);
+    expect(out.hours.outbound[3]).toBe(1);
+    expect(out.hours.inbound.reduce((a, b) => a + b)).toBe(2);
+  });
+  it('periode yang tidak berawal tengah malam WIB tidak membuat error', () => {
+    const odd = { ...period, from: new Date(period.from.getTime() + 2 * H) };
+    expect(() => activity([conv('a', [['OUT', 3 * H]])], odd)).not.toThrow();
   });
 });

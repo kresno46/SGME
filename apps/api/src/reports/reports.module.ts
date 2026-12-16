@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
@@ -62,6 +63,25 @@ export class ReportsController {
   @Get('trend')
   trend() {
     return this.reports.trend();
+  }
+
+  @Get('live')
+  live(@Query(new ZodValidationPipe(reportCreateSchema)) query: ReportCreateInput) {
+    return this.reports.live(query);
+  }
+
+  @Get('live/export')
+  async exportLive(
+    @CurrentUser() user: RequestUser,
+    @Query(new ZodValidationPipe(reportCreateSchema)) query: ReportCreateInput,
+    @Req() req: AuthedRequest,
+    @Res() res: Response,
+  ) {
+    const { csv, day } = await this.reports.exportLiveCsv(user, query, requestMeta(req));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="laporan-${day}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(csv);
   }
 
   @Get(':id/export')

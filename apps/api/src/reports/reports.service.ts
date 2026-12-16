@@ -43,6 +43,13 @@ import {
 } from './report-metrics';
 
 const AI_SETTING = 'reports.ai_chat_analysis';
+
+/** Laporan memuat hasil AI bila AI dipakai saat dibuat dan benar-benar menghasilkan sesuatu. Laporan lama: tebak dari isinya. */
+function withAi(r: Report) {
+  const ai = (r.metrics as ReportMetrics | null)?.ai;
+  if (!ai) return false;
+  return (ai.enabled ?? true) && (r.narrative !== null || ai.analyzed > 0);
+}
 const TICK_MS = 60_000;
 /** Laporan RUNNING lebih lama dari ini dianggap terhenti (proses mati) */
 const STALE_MS = 2 * 3600_000;
@@ -141,6 +148,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       periodEnd: r.periodEnd.toISOString(),
       status: r.status,
       weekly: !!r.weeklyKey,
+      withAi: withAi(r),
       errorMessage: r.errorMessage,
       createdAt: r.createdAt.toISOString(),
       finishedAt: r.finishedAt?.toISOString() ?? null,
@@ -205,7 +213,59 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** CSV ringkas untuk dibuka di Excel: jangkauan per staf, kecepatan membalas, kirim terjadwal, dan nomor yang perlu dikejar. */
   async exportCsv(user: RequestUser, id: string, meta: RequestMeta) {
-    const r = await this.detail(id);
+    const out = this.csvOf(await this.detail(id));
+    await this.audit.log({
+      action: 'report.exported',
+      actor: user,
+      entityType: 'report',
+      entityId: id,
+      meta,
+    });
+    return out;
+  }
+
+  async exportLiveCsv(user: RequestUser, input: ReportCreateInput, meta: RequestMeta) {
+    const out = this.csvOf(await this.live(input));
+    await this.audit.log({
+      action: 'report.exported',
+      actor: user,
+      entityType: 'report',
+      metadata: { live: true, from: input.from, to: input.to },
+      meta,
+    });
+    return out;
+  }
+
+  /** Laporan langsung: dihitung saat dibuka dari data terkini, tanpa AI dan tanpa disimpan. */
+  async live(input: ReportCreateInput): Promise<ReportDetailDto> {
+    const { periodStart, periodEnd } = this.period(input);
+    const now = new Date();
+    const metrics = await this.compute(periodStart, periodEnd, now);
+    return {
+      id: 'live',
+      periodStart: periodStart.toISOString(),
+      periodEnd: periodEnd.toISOString(),
+      status: 'DONE',
+      weekly: false,
+      withAi: false,
+      errorMessage: null,
+      createdAt: now.toISOString(),
+      finishedAt: now.toISOString(),
+      metrics,
+      narrative: null,
+    };
+  }
+
+  private period(input: ReportCreateInput) {
+    const at = (d: string) => new Date(`${d}T00:00:00+07:00`);
+    const periodStart = at(input.from);
+    const periodEnd = new Date(at(input.to).getTime() + DAY_MS);
+    if (periodStart > new Date())
+      throw new BadRequestException('Periode belum dimulai. Pilih tanggal yang sudah lewat.');
+    return { periodStart, periodEnd };
+  }
+
+  private csvOf(r: ReportDetailDto) {
     const m = r.metrics;
     if (r.status !== 'DONE' || !m) throw new BadRequestException('Laporan belum selesai disusun.');
     const date = (iso: string) =>
@@ -313,6 +373,22 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         [],
       );
     }
+    if (m.activity) {
+      rows.push(
+        ['AKTIVITAS PER HARI (WIB)'],
+        ['Tanggal', 'Nomor dihubungi', 'Pesan masuk', 'Pesan keluar'],
+        ...m.activity.days.map((d) => [d.day, n(d.contacted), n(d.inbound), n(d.outbound)]),
+        [],
+        ['PESAN PER JAM (WIB)'],
+        ['Jam', 'Pesan masuk', 'Pesan keluar'],
+        ...m.activity.hours.inbound.map((v, h) => [
+          `${String(h).padStart(2, '0')}.00`,
+          n(v),
+          n(m.activity!.hours.outbound[h]),
+        ]),
+        [],
+      );
+    }
     if (m.outreach?.toFollow?.items.length) {
       rows.push(
         [
@@ -326,22 +402,11 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         ]),
       );
     }
-    await this.audit.log({
-      action: 'report.exported',
-      actor: user,
-      entityType: 'report',
-      entityId: id,
-      meta,
-    });
     return { csv: toCsv(rows[0]!, rows.slice(1)), day: day(r.periodStart) };
   }
 
   async create(user: RequestUser, input: ReportCreateInput, meta: RequestMeta) {
-    const at = (d: string) => new Date(`${d}T00:00:00+07:00`);
-    const periodStart = at(input.from);
-    const periodEnd = new Date(at(input.to).getTime() + DAY_MS);
-    if (periodStart > new Date())
-      throw new BadRequestException('Periode belum dimulai. Pilih tanggal yang sudah lewat.');
+    const { periodStart, periodEnd } = this.period(input);
     const waiting = await this.prisma.report.findFirst({
       where: { periodStart, periodEnd, status: { in: ['PENDING', 'RUNNING'] } },
     });
@@ -480,118 +545,135 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // ------------------------------------------------------------ penyusunan
 
+  /** Semua angka satu periode, dihitung kode dari data chat. AI hanya lewat `analyze` bila diberikan. */
+  private async compute(
+    from: Date,
+    to: Date,
+    now: Date,
+    analyze?: (c: LoadedConversation[], period: Period) => Promise<ReportMetrics['ai']>,
+  ): Promise<ReportMetrics> {
+    const asOf = now < to ? now : to;
+    const previousFrom = new Date(from.getTime() - (to.getTime() - from.getTime()));
+    const current: Period = { from, to, asOf };
+    const previous: Period = { from: previousFrom, to: from, asOf: from };
+    const since = new Date(
+      Math.min(
+        previousFrom.getTime(),
+        from.getTime() - UNANSWERED_LOOKBACK_MS,
+        asOf.getTime() - COLD_LOOKBACK_MS,
+      ),
+    );
+    // Balasan yang datang sesudah periode (sampai batas 3 hari) tetap dibaca agar jangkauan nomor tidak terlalu rendah.
+    const until = new Date(Math.min(now.getTime(), to.getTime() + REPLY_WINDOW_MS));
+    const conversations = await this.load(since, to, until);
+
+    const ai = analyze
+      ? { ...(await analyze(conversations, current)), enabled: true }
+      : {
+          enabled: false,
+          analyzed: 0,
+          pending: 0,
+          note: 'Analisis isi chat belum dinyalakan, jadi laporan ini hanya berisi angka.',
+        };
+
+    const within = (d: Date, p: Period) => ({ gte: p.from, lt: p.to });
+    const optOutCount = (p: Period) =>
+      this.prisma.doNotContactEntry.count({
+        where: { channel: 'PHONE', createdAt: within(p.from, p) },
+      });
+    const reachOf = async (p: Period) => {
+      const [checks, recipients] = await Promise.all([
+        this.prisma.whatsappNumberCheck.findMany({
+          where: { checkedAt: within(p.from, p) },
+          select: { ownerId: true, registered: true },
+        }),
+        this.prisma.whatsappBroadcastRecipient.findMany({
+          where: {
+            createdAt: within(p.from, p),
+            OR: [
+              { status: 'SKIPPED', reason: { in: ['dnc', 'opt_out'] } },
+              { status: 'FAILED', reason: { not: 'not_registered' } },
+            ],
+          },
+          select: { status: true, broadcast: { select: { ownerId: true } } },
+        }),
+      ]);
+      return {
+        checks,
+        blocked: recipients.map((r) => ({
+          ownerId: r.broadcast.ownerId,
+          kind: r.status === 'SKIPPED' ? ('skipped' as const) : ('failed' as const),
+        })),
+      };
+    };
+    const [dnc, optCurrent, optPrevious, sent, failed, reachNow, reachBefore, users, sentTo] =
+      await Promise.all([
+        this.prisma.doNotContactEntry.findMany({
+          where: { channel: 'PHONE' },
+          select: { valueNormalized: true },
+        }),
+        optOutCount(current),
+        optOutCount(previous),
+        this.prisma.whatsappBroadcastRecipient.count({
+          where: { status: 'SENT', sentAt: within(from, current) },
+        }),
+        this.prisma.whatsappBroadcastRecipient.count({
+          where: { status: 'FAILED', createdAt: within(from, current) },
+        }),
+        reachOf(current),
+        reachOf(previous),
+        this.prisma.user.findMany({ select: { id: true, name: true } }),
+        this.prisma.whatsappBroadcastRecipient.findMany({
+          where: { status: 'SENT', sentAt: within(from, current) },
+          select: {
+            phone: true,
+            sentAt: true,
+            broadcast: { select: { id: true, name: true, message: true, ownerId: true } },
+          },
+        }),
+      ]);
+    const metrics = buildMetrics({
+      conversations,
+      current,
+      previous,
+      optedOut: new Set(dnc.map((d) => d.valueNormalized)),
+      optOuts: { current: optCurrent, previous: optPrevious },
+      broadcast: { sent, failed },
+      reach: {
+        asOf: until,
+        names: new Map(users.map((u) => [u.id, u.name])),
+        current: reachNow,
+        previous: reachBefore,
+        sent: sentTo.flatMap((r) =>
+          r.sentAt
+            ? [
+                {
+                  broadcastId: r.broadcast.id,
+                  name: r.broadcast.name,
+                  message: r.broadcast.message,
+                  ownerId: r.broadcast.ownerId,
+                  phone: r.phone,
+                  sentAt: r.sentAt,
+                },
+              ]
+            : [],
+        ),
+      },
+      ai,
+    });
+    return metrics;
+  }
+
   private async generate(report: Report, now: Date) {
     try {
-      const { periodStart: from, periodEnd: to } = report;
-      const asOf = now < to ? now : to;
-      const previousFrom = new Date(from.getTime() - (to.getTime() - from.getTime()));
-      const current: Period = { from, to, asOf };
-      const previous: Period = { from: previousFrom, to: from, asOf: from };
-      const since = new Date(
-        Math.min(
-          previousFrom.getTime(),
-          from.getTime() - UNANSWERED_LOOKBACK_MS,
-          asOf.getTime() - COLD_LOOKBACK_MS,
-        ),
+      const enabled =
+        env().REPORTS_AI_ENABLED && (await this.settings.getJson<boolean>(AI_SETTING, false));
+      const metrics = await this.compute(
+        report.periodStart,
+        report.periodEnd,
+        now,
+        enabled ? (c, period) => this.analyze(c, period, report.id) : undefined,
       );
-      // Balasan yang datang sesudah periode (sampai batas 3 hari) tetap dibaca agar jangkauan nomor tidak terlalu rendah.
-      const until = new Date(Math.min(now.getTime(), to.getTime() + REPLY_WINDOW_MS));
-      const conversations = await this.load(since, to, until);
-
-      const enabled = await this.settings.getJson<boolean>(AI_SETTING, false);
-      const ai = enabled
-        ? await this.analyze(conversations, current, report.id)
-        : {
-            analyzed: 0,
-            pending: 0,
-            note: 'Analisis isi chat belum dinyalakan, jadi laporan ini hanya berisi angka.',
-          };
-
-      const within = (d: Date, p: Period) => ({ gte: p.from, lt: p.to });
-      const optOutCount = (p: Period) =>
-        this.prisma.doNotContactEntry.count({
-          where: { channel: 'PHONE', createdAt: within(p.from, p) },
-        });
-      const reachOf = async (p: Period) => {
-        const [checks, recipients] = await Promise.all([
-          this.prisma.whatsappNumberCheck.findMany({
-            where: { checkedAt: within(p.from, p) },
-            select: { ownerId: true, registered: true },
-          }),
-          this.prisma.whatsappBroadcastRecipient.findMany({
-            where: {
-              createdAt: within(p.from, p),
-              OR: [
-                { status: 'SKIPPED', reason: { in: ['dnc', 'opt_out'] } },
-                { status: 'FAILED', reason: { not: 'not_registered' } },
-              ],
-            },
-            select: { status: true, broadcast: { select: { ownerId: true } } },
-          }),
-        ]);
-        return {
-          checks,
-          blocked: recipients.map((r) => ({
-            ownerId: r.broadcast.ownerId,
-            kind: r.status === 'SKIPPED' ? ('skipped' as const) : ('failed' as const),
-          })),
-        };
-      };
-      const [dnc, optCurrent, optPrevious, sent, failed, reachNow, reachBefore, users, sentTo] =
-        await Promise.all([
-          this.prisma.doNotContactEntry.findMany({
-            where: { channel: 'PHONE' },
-            select: { valueNormalized: true },
-          }),
-          optOutCount(current),
-          optOutCount(previous),
-          this.prisma.whatsappBroadcastRecipient.count({
-            where: { status: 'SENT', sentAt: within(from, current) },
-          }),
-          this.prisma.whatsappBroadcastRecipient.count({
-            where: { status: 'FAILED', createdAt: within(from, current) },
-          }),
-          reachOf(current),
-          reachOf(previous),
-          this.prisma.user.findMany({ select: { id: true, name: true } }),
-          this.prisma.whatsappBroadcastRecipient.findMany({
-            where: { status: 'SENT', sentAt: within(from, current) },
-            select: {
-              phone: true,
-              sentAt: true,
-              broadcast: { select: { id: true, name: true, message: true, ownerId: true } },
-            },
-          }),
-        ]);
-      const metrics = buildMetrics({
-        conversations,
-        current,
-        previous,
-        optedOut: new Set(dnc.map((d) => d.valueNormalized)),
-        optOuts: { current: optCurrent, previous: optPrevious },
-        broadcast: { sent, failed },
-        reach: {
-          asOf: until,
-          names: new Map(users.map((u) => [u.id, u.name])),
-          current: reachNow,
-          previous: reachBefore,
-          sent: sentTo.flatMap((r) =>
-            r.sentAt
-              ? [
-                  {
-                    broadcastId: r.broadcast.id,
-                    name: r.broadcast.name,
-                    message: r.broadcast.message,
-                    ownerId: r.broadcast.ownerId,
-                    phone: r.phone,
-                    sentAt: r.sentAt,
-                  },
-                ]
-              : [],
-          ),
-        },
-        ai,
-      });
 
       let narrative: ReportNarrative | null = null;
       if (enabled && metrics.current.activeChats > 0) {
