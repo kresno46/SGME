@@ -20,3 +20,4 @@ export * from './schemas/followers';
 export * from './schemas/browser-dm';
 export * from './whatsapp';
 export * from './reports';
+export * from './report-insights';
