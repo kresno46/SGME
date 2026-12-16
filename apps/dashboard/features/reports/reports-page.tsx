@@ -11,7 +11,7 @@ import type {
   ReportMetrics,
   ReportTotals,
 } from '@smge/types';
-import { FileText, Loader2 } from 'lucide-react';
+import { Download, FileText, Loader2, Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -33,7 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/primitives';
-import { ApiError } from '@/lib/api';
+import { ApiError, downloadUrl } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
 import {
   useCreateReport,
@@ -42,6 +42,7 @@ import {
   useReportSettings,
   useSaveReportSettings,
 } from './api';
+import { TrendSection } from './trend';
 
 const DAY = 86_400_000;
 const WIB = 'Asia/Jakarta';
@@ -428,6 +429,28 @@ function FollowUpSection({ outreach }: { outreach: Outreach }) {
           </TableBody>
         </Table>
       </div>
+      {outreach.toFollow && outreach.toFollow.items.length > 0 && (
+        <div className="mt-5">
+          <h4 className="text-sm font-semibold">Perlu dikejar ({outreach.toFollow.total})</h4>
+          <p className="text-xs text-muted-foreground">
+            Tidak membalas dan belum pernah ditindaklanjuti. Yang terbaru dihubungi di atas
+            {outreach.toFollow.total > outreach.toFollow.items.length
+              ? `; ${outreach.toFollow.items.length} teratas dari ${outreach.toFollow.total}`
+              : ''}
+            .
+          </p>
+          <ul className="mt-2 space-y-1.5 text-sm">
+            {outreach.toFollow.items.map((i) => (
+              <li key={i.chatId}>
+                <ChatLink chat={i} />{' '}
+                <span className="text-muted-foreground">
+                  · {i.staffName} · dihubungi {formatDateTime(i.contactedAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="mt-3 max-w-prose text-xs text-muted-foreground">
         Dari nomor yang tidak membalas dalam 3 hari: berapa kali staf menghubungi lagi dalam 3 hari
         itu. Pesan yang berjarak kurang dari 6 jam dari pesan sebelumnya (misalnya suara lalu teks)
@@ -549,6 +572,19 @@ function Detail({ report }: { report: ReportDetailDto }) {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="hidden text-sm font-medium print:block">{periodLabel(report)}</p>
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
+            <a href={downloadUrl(`/reports/${report.id}/export`, {})} download>
+              <Download /> Unduh CSV
+            </a>
+          </Button>
+          <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => window.print()}>
+            <Printer /> Cetak atau simpan PDF
+          </Button>
+        </div>
+      </div>
       {m.ai.note && (
         <p role="status" className="rounded-md border bg-muted p-3 text-sm">
           {m.ai.note}
@@ -766,13 +802,16 @@ export function ReportsPage() {
         title="Laporan"
         description="Ringkasan WhatsApp semua staf. Dibuat otomatis tiap Senin pukul 06.00 WIB."
         actions={
-          <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
+          <Button asChild variant="outline" className="min-h-11 print:hidden sm:min-h-9">
             <Link href="/reports/costs">Biaya laporan</Link>
           </Button>
         }
       />
       <div className="space-y-4">
-        <Generator />
+        <div className="print:hidden">
+          <Generator />
+        </div>
+        <TrendSection />
         {reports.isLoading ? (
           <Skeleton className="h-48 w-full" />
         ) : reports.isError ? (
@@ -789,7 +828,7 @@ export function ReportsPage() {
           </Card>
         ) : (
           <>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 print:hidden">
               <Label htmlFor="report-picker">Laporan yang ditampilkan</Label>
               <select
                 id="report-picker"

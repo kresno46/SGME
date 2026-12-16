@@ -43,6 +43,9 @@ hanya kolom "Berminat (AI)" memakai hasil analisis chat dan kosong bila analisis
   kirim terjadwal, atau dari ponsel. Pelanggan yang menghubungi duluan tidak dihitung.
 - **Membalas:** balasan apa pun, termasuk "STOP" atau balasan otomatis, bila datang dalam 3 hari sejak pesan pertama
   (`REPLY_WINDOW_MS`). Yang datang setelahnya masuk "Tidak membalas" dan ditandai "membalas setelah 3 hari".
+- **Balasan dibaca sampai 3 hari setelah periode berakhir** (atau sampai laporan dibuat, mana yang lebih dulu). Jadi laporan
+  periode lama tetap melihat balasan yang datang sesudahnya, tetapi "membalas setelah 3 hari" hanya terlihat sampai batas
+  itu dan bisa lebih rendah dari kenyataan.
 - **Masih menunggu:** belum membalas dan batas 3 harinya belum lewat. Tidak dihitung gagal. **Tingkat balas** hanya
   membagi yang membalas dengan yang membalas ditambah yang tidak membalas.
 - **Periode sebelumnya** dihitung ulang saat laporan dibuat, jadi balasan yang datang belakangan ikut masuk. Angka
@@ -74,6 +77,20 @@ Ketiganya hitungan kode, tanpa AI.
 Hasil cek nomor disimpan di tabel `whatsapp_number_checks` (nomor, terdaftar atau tidak, waktu cek) sampai pemiliknya
 dihapus. Setelah deploy: `pnpm db:deploy` (migrasi `20261216090000_whatsapp_number_checks`; nomor yang dulu gagal
 karena tidak terdaftar ikut diisikan) lalu restart API.
+
+### Perlu dikejar, tren, dan ekspor
+
+- **Perlu dikejar:** nomor yang tidak membalas dalam 3 hari dan tidak pernah ditindaklanjuti staf (lihat Tindak lanjut), maksimal
+  30 yang terbaru dihubungi, dengan tautan ke chatnya. Nomor di daftar larangan tidak ikut. Tidak dikirim ke AI.
+- **Tren** (`GET /reports/trend`): 12 laporan mingguan terakhir yang sudah memuat jangkauan nomor: jumlah dihubungi, tingkat
+  balas total dan per staf (lima staf terbanyak), dan median waktu membalas pelanggan. Tiap titik adalah angka **saat
+  laporannya dibuat**, tidak dihitung ulang, jadi minggu yang baru berlalu bisa terlalu rendah sampai balasan terakhir
+  datang. Laporan manual tidak ikut agar tidak ada minggu yang tumpang tindih.
+- **Unduh CSV** (`GET /reports/:id/export`): jangkauan per staf, kecepatan membalas, kirim terjadwal, dan daftar perlu
+  dikejar, dalam satu file untuk Excel. Sel yang diawali rumus diberi tanda kutip. Daftar perlu dikejar memuat nama kontak,
+  jadi perlakukan file ini sebagai data pelanggan. Setiap unduhan dicatat di audit (`report.exported`).
+- **Cetak atau simpan PDF:** memakai dialog cetak browser; menu samping dan tombol disembunyikan saat dicetak. Grafik tren
+  tidak ikut dicetak.
 
 ## Analisis isi chat (mati secara default)
 

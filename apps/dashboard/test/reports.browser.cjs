@@ -90,6 +90,18 @@ const REPORT = {
         skipped: 0,
         failed: 0,
       },
+      toFollow: {
+        total: 31,
+        items: [
+          {
+            chatId: 'c-9',
+            contact: 'Nina Kurnia',
+            staffName: 'Staf A',
+            openable: true,
+            contactedAt: '2026-11-05T03:00:00Z',
+          },
+        ],
+      },
       staff: [
         {
           userId: 'u-1',
@@ -184,6 +196,20 @@ const cost = {
   unpriced: false,
   simulated: false,
 };
+const TREND = [
+  ['2026-10-26', 40, 10, 5, 25, 120],
+  ['2026-11-02', 60, 18, 2, 40, 90],
+  ['2026-11-09', 120, 30, 10, 80, 95],
+].map(([d, c, r, w, n, m]) => ({
+  reportId: `r-${d}`,
+  periodStart: `${d}T00:00:00+07:00`,
+  activeChats: 10,
+  unanswered: 1,
+  medianReplyMinutes: m,
+  outreach: { contacted: c, replied: r, waiting: w, notReplied: n },
+  staff: [{ userId: 'u-1', name: 'Staf A', contacted: c, replied: r, notReplied: n }],
+}));
+
 const COSTS = {
   model: 'gpt-4o-mini',
   priceConfigured: false,
@@ -233,6 +259,7 @@ async function main() {
       }
       if (path === '/reports') return route.fulfill({ json: [REPORT] });
       if (path === '/reports/costs') return route.fulfill({ json: COSTS });
+      if (path === '/reports/trend') return route.fulfill({ json: TREND });
       if (path === '/reports/r-1') return route.fulfill({ json: REPORT });
       return route.fulfill({ json: {} });
     });
@@ -250,6 +277,11 @@ async function main() {
       'Harga atau modal',
       '30 orang (75% naik)',
       'Jangkauan nomor',
+      'Tren 3 minggu terakhir',
+      'Perlu dikejar (31)',
+      'Nina Kurnia',
+      'Unduh CSV',
+      'Cetak atau simpan PDF',
       'Kecepatan membalas pelanggan',
       'Sampai 5 menit',
       'Tindak lanjut nomor yang tidak membalas',

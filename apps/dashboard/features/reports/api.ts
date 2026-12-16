@@ -1,5 +1,11 @@
 import type { ReportCreateInput } from '@smge/shared';
-import type { ReportCostsDto, ReportDetailDto, ReportDto, ReportSettingsDto } from '@smge/types';
+import type {
+  ReportCostsDto,
+  ReportDetailDto,
+  ReportDto,
+  ReportSettingsDto,
+  ReportTrendPoint,
+} from '@smge/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
@@ -22,6 +28,13 @@ export function useReport(id: string | null) {
     queryFn: () => api.get<ReportDetailDto>(`/reports/${id}`),
     enabled: !!id,
     refetchInterval: (q) => (q.state.data && busy(q.state.data) ? 3000 : false),
+  });
+}
+
+export function useReportTrend() {
+  return useQuery({
+    queryKey: [...KEY, 'trend'],
+    queryFn: () => api.get<ReportTrendPoint[]>('/reports/trend'),
   });
 }
 
