@@ -27,6 +27,7 @@ const chat = (chatId, contact, openable = true) => ({
 });
 const REPORT = {
   id: 'r-1',
+  withAi: true,
   periodStart: '2026-12-06T17:00:00.000Z',
   periodEnd: '2026-12-13T17:00:00.000Z',
   status: 'DONE',
@@ -130,6 +131,21 @@ const REPORT = {
         { userId: 'u-1', name: 'Staf A', within5: 10, within60: 20, within1440: 10, over1440: 10 },
       ],
     },
+    activity: {
+      days: ['07', '08', '09', '10', '11', '12', '13'].map((d, i) => ({
+        day: `2026-12-${d}`,
+        contacted: [20, 25, 30, 15, 20, 10, 0][i],
+        inbound: [5, 6, 7, 8, 9, 10, 5][i],
+        outbound: [30, 35, 40, 30, 20, 10, 0][i],
+      })),
+      hours: {
+        inbound: Array.from(
+          { length: 24 },
+          (_, h) => ({ 9: 10, 10: 5, 19: 20, 20: 30, 21: 10 })[h] ?? 0,
+        ),
+        outbound: Array.from({ length: 24 }, (_, h) => ({ 9: 60, 10: 70, 11: 50 })[h] ?? 0),
+      },
+    },
     campaigns: [
       {
         broadcastId: 'b-1',
@@ -229,7 +245,7 @@ async function main() {
       { name: 'smge_rt', value: 'mock', url: baseURL },
       { name: 'smge_csrf', value: 'mock', url: baseURL },
     ]);
-    const calls = { create: [], settings: [] };
+    const calls = { create: [], settings: [], live: [] };
     let role = 'SUPER_ADMIN';
     let ai = false;
     await context.route('**/api/**', async (route) => {
@@ -257,10 +273,19 @@ async function main() {
         calls.create.push(request.postDataJSON());
         return route.fulfill({ json: REPORT });
       }
-      if (path === '/reports') return route.fulfill({ json: [REPORT] });
+      if (path === '/reports')
+        return route.fulfill({
+          json: [REPORT, { ...REPORT, id: 'r-3', weekly: false, withAi: false }],
+        });
       if (path === '/reports/costs') return route.fulfill({ json: COSTS });
+      if (path === '/reports/live') {
+        calls.live.push(Object.fromEntries(new URL(request.url()).searchParams));
+        return route.fulfill({ json: { ...REPORT, id: 'live', withAi: false } });
+      }
       if (path === '/reports/trend') return route.fulfill({ json: TREND });
       if (path === '/reports/r-1') return route.fulfill({ json: REPORT });
+      if (path === '/reports/r-3')
+        return route.fulfill({ json: { ...REPORT, id: 'r-3', weekly: false, withAi: false } });
       return route.fulfill({ json: {} });
     });
 
@@ -269,13 +294,9 @@ async function main() {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseURL}/reports`);
     await page.getByRole('heading', { name: 'Laporan', level: 1 }).waitFor();
-    await page.getByText('Hubungi Budi Santoso hari ini').waitFor();
+    await page.getByText('Jangkauan nomor').first().waitFor();
     for (const text of [
       '1 jam 35 menit',
-      'Tidak ada balasan',
-      'Siap daftar',
-      'Harga atau modal',
-      '30 orang (75% naik)',
       'Jangkauan nomor',
       'Tren 3 minggu terakhir',
       'Perlu dikejar (31)',
@@ -284,36 +305,124 @@ async function main() {
       'Cetak atau simpan PDF',
       'Kecepatan membalas pelanggan',
       'Sampai 5 menit',
-      'Tindak lanjut nomor yang tidak membalas',
-      '50 (63%)',
       'Promo Desember',
       '22%',
-      'Tingkat balas 27% (sebelumnya 20%)',
-      '5 membalas setelah 3 hari',
-      'Dari 150 nomor yang dicek',
-      '6 dari 30',
+      'Kesimpulan',
+      'Tingkat balas 27%, sebanding dengan rata-rata 3 minggu (29%).',
+      '50 dari 80 nomor yang tidak membalas belum pernah dikejar (63%)',
+      '3 chat menunggu balasan staf lebih dari 24 jam',
+      '10 nomor masih menunggu balasan',
+      'dari rata-rata 3 minggu (29%)',
+      '5 dari yang tidak membalas akhirnya membalas setelah lewat 3 hari',
+      'dari 150 nomor yang dicek (15%)',
+      'Perlu tindakan',
+      'Klaim terlarang (1)',
+      'Per staf',
+      'Rata-rata 3 minggu',
+      '60% pesan pelanggan dibalas dalam 1 jam',
+      'Cara menghitung angka di halaman ini',
+      'Ritme harian dan jam sibuk',
+      'Nomor dihubungi per hari',
+      'Tersibuk jam 19.00–22.00 WIB',
+      'Tersibuk jam 09.00–12.00 WIB',
+      'Pelanggan paling sering mengirim pesan jam 19.00–22.00 WIB (80% dari pesan masuk). Staf paling banyak mengirim jam 09.00–12.00.',
       'Prospek dingin (45)',
       'Pelanggan diam sejak',
     ])
       assert.ok(await page.getByText(text).first().isVisible(), text);
     assert.equal(
-      await page.getByRole('link', { name: 'Budi Santoso' }).first().getAttribute('href'),
-      '/whatsapp?tab=chat&chat=c-1',
+      await page.getByRole('link', { name: 'Nina Kurnia' }).first().getAttribute('href'),
+      '/whatsapp?tab=chat&chat=c-9',
     );
     // Chat dari nomor yang sudah dihapus tidak diberi tautan.
     assert.equal(await page.getByRole('link', { name: 'Kontak Lama' }).count(), 0);
     assert.ok(await page.getByText('(arsip)').isVisible());
 
-    // Kotak dikendalikan data server: klik, lalu tunggu jadi tercentang.
+    // Tab Langsung tidak pernah memuat bagian AI, walau AI nyala di server.
+    for (const text of [
+      'Ringkasan dan langkah berikutnya',
+      'Corong pelanggan',
+      'Pelanggan prioritas',
+      'Berminat (AI)',
+      'Dibaca AI',
+      'Ditulis AI',
+      'Analisis AI dari isi chat',
+    ])
+      assert.equal(
+        await page.getByText(text).count(),
+        0,
+        `${text} tidak boleh ada di tab Langsung`,
+      );
+    // Laporan langsung: muncul tanpa menekan tombol apa pun, bawaannya 7 hari terakhir.
+    assert.ok(calls.live.length >= 1);
+    const { from, to } = calls.live[0];
+    assert.equal((Date.parse(to) - Date.parse(from)) / 86_400_000, 6);
+    assert.equal(
+      await page.getByRole('link', { name: 'Unduh CSV' }).getAttribute('href'),
+      `/api/reports/live/export?from=${from}&to=${to}`,
+    );
+    // Mengubah tanggal langsung meminta angka baru.
+    const before = calls.live.length;
+    await page.locator('#live-from').fill(from.slice(0, 8) + '01');
+    await page.waitForTimeout(500);
+    assert.ok(calls.live.length > before, 'ganti tanggal memuat ulang');
+    assert.equal(calls.live.at(-1).from, from.slice(0, 8) + '01');
+
+    // Tab Tersimpan: laporan terbaru (dengan AI) terbuka, ditandai jelas.
+    await page.getByRole('tab', { name: 'Tersimpan (bisa dengan AI)' }).click();
+    await page.getByText('Dengan AI', { exact: true }).first().waitFor();
+    for (const text of [
+      'Ringkasan dan langkah berikutnya',
+      'Ditulis AI',
+      'Angka dari data chat',
+      'Analisis AI dari isi chat',
+      'Dibaca AI',
+      'Hubungi Budi Santoso hari ini',
+      'Corong pelanggan',
+      'Pelanggan prioritas',
+      'Siap daftar',
+      'Berminat (AI)',
+      '6 dari 30',
+      'Berminat menurut AI: 6 dari 30 balasan yang sudah dibaca.',
+    ])
+      assert.ok(await page.getByText(text).first().isVisible(), text);
+    assert.equal(
+      await page.getByRole('link', { name: 'Unduh CSV' }).getAttribute('href'),
+      '/api/reports/r-1/export',
+    );
+    // Laporan tersimpan tanpa AI: ditandai "Tanpa AI" dan semua bagian AI hilang.
+    await page.getByLabel('Laporan yang ditampilkan').selectOption('r-3');
+    await page.getByText('Tanpa AI', { exact: true }).first().waitFor();
+    await page.getByText('Jangkauan nomor').first().waitFor();
+    for (const text of [
+      'Ringkasan dan langkah berikutnya',
+      'Corong pelanggan',
+      'Pelanggan prioritas',
+      'Berminat (AI)',
+      'Dibaca AI',
+      'Analisis AI dari isi chat',
+    ])
+      assert.equal(
+        await page.getByText(text).count(),
+        0,
+        `${text} tidak boleh ada di laporan tanpa AI`,
+      );
+    assert.equal(
+      await page.getByRole('link', { name: 'Unduh CSV' }).getAttribute('href'),
+      '/api/reports/r-3/export',
+    );
+    await page.getByLabel('Laporan yang ditampilkan').selectOption('r-1');
+    await page.getByText('Dengan AI', { exact: true }).first().waitFor();
+
+    // Kotak AI dikendalikan data server: klik, lalu tunggu jadi tercentang; Buat laporan menyimpannya.
     await page.getByRole('checkbox').click();
     await page.locator('input[type="checkbox"]:checked').waitFor();
-    await page.getByRole('button', { name: 'Buat laporan' }).click();
-    await page.getByText('Laporan sedang disusun.').waitFor();
     assert.deepEqual(calls.settings, [{ aiChatAnalysis: true }]);
+    await page.getByRole('button', { name: 'Buat laporan' }).click();
+    await page.getByText('Laporan sedang disusun.').first().waitFor();
     assert.equal(calls.create.length, 1);
-    const { from, to } = calls.create[0];
-    assert.equal(new Date(from).getUTCDay(), 1, 'awal periode bawaan = Senin');
-    assert.equal((Date.parse(to) - Date.parse(from)) / 86_400_000, 6);
+    const made = calls.create[0];
+    assert.equal(new Date(made.from).getUTCDay(), 1, 'awal periode bawaan = Senin');
 
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
     await page.setViewportSize({ width: 375, height: 800 });
@@ -344,7 +453,7 @@ async function main() {
 
     role = 'ADMIN';
     await page.reload();
-    await page.getByText('Hubungi Budi Santoso hari ini').waitFor({ state: 'detached' });
+    await page.getByText('Jangkauan nomor').first().waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('button', { name: 'Buat laporan' }).count(), 0);
     assert.deepEqual(errors, []);
     console.log('PASS reports');

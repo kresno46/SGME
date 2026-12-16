@@ -6,7 +6,7 @@ import type {
   ReportSettingsDto,
   ReportTrendPoint,
 } from '@smge/types';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 const KEY = ['reports'] as const;
@@ -28,6 +28,17 @@ export function useReport(id: string | null) {
     queryFn: () => api.get<ReportDetailDto>(`/reports/${id}`),
     enabled: !!id,
     refetchInterval: (q) => (q.state.data && busy(q.state.data) ? 3000 : false),
+  });
+}
+
+/** Laporan langsung: dihitung server saat diminta (tanpa AI), disegarkan tiap menit. */
+export function useLiveReport(range: ReportCreateInput, enabled: boolean) {
+  return useQuery({
+    queryKey: [...KEY, 'live', range.from, range.to],
+    queryFn: () => api.get<ReportDetailDto>(`/reports/live?from=${range.from}&to=${range.to}`),
+    enabled,
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 

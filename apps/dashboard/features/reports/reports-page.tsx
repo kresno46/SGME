@@ -1,27 +1,24 @@
 'use client';
 
-import { CHAT_OBJECTION_LABELS, CHAT_STAGE_LABELS, reportCreateSchema } from '@smge/shared';
-import type {
-  ReportCampaign,
-  ReportChatRef,
-  ReportOutreach,
-  ReportReplySpeed,
-  ReportDetailDto,
-  ReportDto,
-  ReportMetrics,
-  ReportTotals,
-} from '@smge/types';
-import { Download, FileText, Loader2, Printer } from 'lucide-react';
+import {
+  CHAT_OBJECTION_LABELS,
+  CHAT_STAGE_LABELS,
+  MIN_RATE_SAMPLE,
+  baselineOf,
+  buildInsights,
+  reportCreateSchema,
+} from '@smge/shared';
+import type { ReportCampaign, ReportDetailDto, ReportDto, ReportMetrics } from '@smge/types';
+import { Download, Loader2, Printer } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { EmptyState, PageHeader } from '@/components/common';
+import { PageHeader } from '@/components/common';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/overlays';
 import { Button } from '@/components/ui/button';
 import {
+  Badge,
   Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   Checkbox,
   Input,
   Label,
@@ -34,14 +31,29 @@ import {
   TableRow,
 } from '@/components/ui/primitives';
 import { ApiError, downloadUrl } from '@/lib/api';
-import { formatDateTime } from '@/lib/utils';
+import { HIDE_REPORT_AI } from '@/lib/feature-flags';
+import { cn } from '@/lib/utils';
 import {
   useCreateReport,
+  useLiveReport,
   useReport,
+  useReportTrend,
   useReports,
   useReportSettings,
   useSaveReportSettings,
 } from './api';
+import {
+  ActionPanel,
+  ActivityStrip,
+  KpiRow,
+  Method,
+  ReachSection,
+  SpeedSection,
+  StaffTable,
+  Summary,
+} from './overview';
+import { ActivitySection } from './activity';
+import { ChatLink, GroupHeading, Section } from './parts';
 import { TrendSection } from './trend';
 
 const DAY = 86_400_000;
@@ -65,44 +77,16 @@ function lastWeek() {
   return { from: iso(monday - 7 * DAY), to: iso(monday - DAY) };
 }
 
-const minutes = (m: number | null) =>
-  m === null
-    ? 'Tidak ada balasan'
-    : m < 60
-      ? `${m} menit`
-      : `${Math.floor(m / 60)} jam ${m % 60} menit`;
+/** Tujuh hari terakhir menurut WIB (hari ini ikut), sebagai 'YYYY-MM-DD'. */
+function last7Days() {
+  const today = Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: WIB }).format(new Date()));
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+  return { from: iso(today - 6 * DAY), to: iso(today) };
+}
 
 export const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Gagal. Coba lagi.');
 
-function ChatLink({ chat }: { chat: ReportChatRef }) {
-  if (!chat.openable)
-    return (
-      <span className="font-medium">
-        {chat.contact} <span className="font-normal text-muted-foreground">(arsip)</span>
-      </span>
-    );
-  return (
-    <Link
-      href={`/whatsapp?tab=chat&chat=${chat.chatId}`}
-      className="rounded-sm font-medium text-brand-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      {chat.contact}
-    </Link>
-  );
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
-  );
-}
-
-function Generator() {
+function Generator({ onCreated }: { onCreated: () => void }) {
   const [range, setRange] = useState(lastWeek);
   const create = useCreateReport();
   const settings = useReportSettings();
@@ -117,7 +101,10 @@ function Generator() {
           e.preventDefault();
           if (!parsed.success) return;
           create.mutate(parsed.data, {
-            onSuccess: () => toast.success('Laporan sedang disusun.'),
+            onSuccess: () => {
+              toast.success('Laporan sedang disusun.');
+              onCreated();
+            },
             onError: (err) => toast.error(errorText(err)),
           });
         }}
@@ -148,51 +135,50 @@ function Generator() {
           {parsed.error.issues[0]?.message}
         </p>
       )}
-      <div className="border-t pt-4">
-        <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-          <Checkbox
-            className="mt-0.5"
-            // Langsung berubah saat diklik; kembali bila server menolak.
-            checked={save.isPending ? save.variables : (settings.data?.aiChatAnalysis ?? false)}
-            disabled={!settings.data || save.isPending}
-            onChange={(e) =>
-              save.mutate(e.target.checked, { onError: (err) => toast.error(errorText(err)) })
-            }
-          />
-          <span>
-            <span className="font-medium">AI membaca isi chat dan menulis ringkasan</span>
-            <span className="mt-0.5 block text-muted-foreground">
-              Isi percakapan dikirim ke penyedia AI. Nama kontak, nomor, dan email disensor, tetapi
-              nama yang ditulis di dalam pesan bisa ikut terkirim. Bila mati, laporan hanya berisi
-              angka.
-            </span>
-            {settings.data && !settings.data.aiReady && (
-              <span className="mt-1 block text-destructive">
-                AI belum dikonfigurasi di server (OPENAI_API_KEY).
+      {!HIDE_REPORT_AI && (
+        <p className="text-xs text-muted-foreground">
+          Laporan yang dibuat di sini disimpan dan bisa memuat ringkasan AI. Tab Langsung di sebelah
+          kiri selalu tanpa AI.
+        </p>
+      )}
+      {!HIDE_REPORT_AI && (
+        <div className="border-t pt-4">
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <Checkbox
+              className="mt-0.5"
+              // Langsung berubah saat diklik; kembali bila server menolak.
+              checked={save.isPending ? save.variables : (settings.data?.aiChatAnalysis ?? false)}
+              disabled={!settings.data || save.isPending}
+              onChange={(e) =>
+                save.mutate(e.target.checked, { onError: (err) => toast.error(errorText(err)) })
+              }
+            />
+            <span>
+              <span className="font-medium">AI membaca isi chat dan menulis ringkasan</span>
+              <span className="mt-0.5 block text-muted-foreground">
+                Isi percakapan dikirim ke penyedia AI. Nama kontak, nomor, dan email disensor,
+                tetapi nama yang ditulis di dalam pesan bisa ikut terkirim. Bila mati, laporan hanya
+                berisi angka.
               </span>
-            )}
-          </span>
-        </label>
-      </div>
+              {settings.data && !settings.data.aiReady && (
+                <span className="mt-1 block text-destructive">
+                  AI belum dikonfigurasi di server (OPENAI_API_KEY).
+                </span>
+              )}
+            </span>
+          </label>
+        </div>
+      )}
     </Card>
   );
 }
-
-const NUMBERS: Array<[keyof ReportTotals, string]> = [
-  ['activeChats', 'Chat aktif'],
-  ['newChats', 'Chat baru'],
-  ['inbound', 'Pesan masuk'],
-  ['outbound', 'Pesan keluar'],
-  ['unanswered', 'Belum dibalas lebih dari 24 jam'],
-  ['medianReplyMinutes', 'Median waktu balas'],
-];
 
 const stageLabel = (stage: string) => CHAT_STAGE_LABELS[stage as keyof typeof CHAT_STAGE_LABELS];
 
 function Funnel({ funnel }: { funnel: NonNullable<ReportMetrics['funnel']> }) {
   const base = funnel.stages[0]?.reached ?? 0;
   return (
-    <Section title="Corong pelanggan">
+    <Section title="Corong pelanggan" ai="Dibaca AI">
       <ol className="space-y-3 text-sm">
         {funnel.stages.map((s, i) => {
           const before = funnel.stages[i - 1]?.reached;
@@ -232,233 +218,8 @@ function Funnel({ funnel }: { funnel: NonNullable<ReportMetrics['funnel']> }) {
   );
 }
 
-type Outreach = NonNullable<ReportMetrics['outreach']>;
-
-/** Tingkat balas hanya dari kelompok yang batas 3 harinya sudah lewat; yang masih menunggu belum boleh dihitung gagal. */
-const replyRate = (o: ReportOutreach) => {
-  const closed = o.replied + o.notReplied;
-  return closed ? `${Math.round((o.replied / closed) * 100)}%` : '-';
-};
-
-function OutreachSection({ outreach }: { outreach: Outreach }) {
-  const { current: o, previous: p } = outreach;
-  const cards: Array<[string, string | number, string]> = [
-    ['Nomor dihubungi', o.contacted, `Sebelumnya: ${p.contacted}`],
-    [
-      'Membalas dalam 3 hari',
-      o.replied,
-      `Tingkat balas ${replyRate(o)} (sebelumnya ${replyRate(p)})`,
-    ],
-    ['Masih menunggu balasan', o.waiting, 'Batas 3 harinya belum lewat'],
-    [
-      'Tidak membalas',
-      o.notReplied,
-      o.lateReplies ? `${o.lateReplies} membalas setelah 3 hari` : 'Lewat 3 hari tanpa balasan',
-    ],
-    [
-      'Tidak punya WhatsApp',
-      o.notOnWhatsapp,
-      `Dari ${o.checked} nomor yang dicek (sebelumnya ${p.notOnWhatsapp} dari ${p.checked})`,
-    ],
-    [
-      'Dilewati atau gagal kirim',
-      o.skipped + o.failed,
-      `${o.skipped} dilewati (daftar larangan, berhenti), ${o.failed} gagal`,
-    ],
-  ];
-  return (
-    <Section title="Jangkauan nomor">
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-3">
-        {cards.map(([label, value, note]) => (
-          <div key={label}>
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
-            <dd className="text-xs text-muted-foreground">{note}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-4 text-sm">
-        Median waktu sampai dibalas:{' '}
-        {o.medianReplyMinutes === null ? '-' : minutes(o.medianReplyMinutes)}.
-        {o.analyzedReplies > 0 &&
-          ` Berminat menurut AI: ${o.interested} dari ${o.analyzedReplies} balasan yang sudah dibaca.`}
-      </p>
-      {outreach.staff.length > 0 && (
-        <div className="mt-4 overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Staf</TableHead>
-                <TableHead>Dihubungi</TableHead>
-                <TableHead>Membalas</TableHead>
-                <TableHead>Tingkat balas</TableHead>
-                <TableHead>Menunggu</TableHead>
-                <TableHead>Tidak membalas</TableHead>
-                <TableHead>Median balas</TableHead>
-                <TableHead>Berminat (AI)</TableHead>
-                <TableHead>Tanpa WA</TableHead>
-                <TableHead>Dilewati</TableHead>
-                <TableHead>Gagal</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {outreach.staff.map((s) => (
-                <TableRow key={s.userId}>
-                  <TableCell className="font-medium">{s.name}</TableCell>
-                  <TableCell className="tabular-nums">{s.contacted}</TableCell>
-                  <TableCell className="tabular-nums">{s.replied}</TableCell>
-                  <TableCell className="tabular-nums">{replyRate(s)}</TableCell>
-                  <TableCell className="tabular-nums">{s.waiting}</TableCell>
-                  <TableCell className="tabular-nums">{s.notReplied}</TableCell>
-                  <TableCell className="tabular-nums">
-                    {s.medianReplyMinutes === null ? '-' : minutes(s.medianReplyMinutes)}
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {s.analyzedReplies ? `${s.interested} dari ${s.analyzedReplies}` : '-'}
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {s.notOnWhatsapp} dari {s.checked}
-                  </TableCell>
-                  <TableCell className="tabular-nums">{s.skipped}</TableCell>
-                  <TableCell className="tabular-nums">{s.failed}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-      <p className="mt-4 max-w-prose text-xs text-muted-foreground">
-        Hanya nomor yang pesan pertamanya dikirim staf; pelanggan yang menghubungi duluan tidak
-        dihitung. Balasan apa pun dihitung bila datang dalam 3 hari. Tingkat balas hanya dari nomor
-        yang batas 3 harinya sudah lewat, jadi angka yang masih menunggu bisa berubah. Angka periode
-        sebelumnya dihitung ulang saat laporan ini dibuat. Tanpa WA adalah nomor yang dicek (Cek
-        nomor, chat baru, atau kirim terjadwal) pada periode ini.
-      </p>
-    </Section>
-  );
-}
-
 const percent = (part: number, whole: number) =>
   whole ? `${Math.round((part / whole) * 100)}%` : '-';
-
-const SPEED: Array<[keyof ReportReplySpeed, string]> = [
-  ['within5', 'Sampai 5 menit'],
-  ['within60', '5 menit sampai 1 jam'],
-  ['within1440', '1 sampai 24 jam'],
-  ['over1440', 'Lebih dari 24 jam'],
-];
-
-function ReplySpeedSection({ speed }: { speed: NonNullable<ReportMetrics['replySpeed']> }) {
-  const sum = (r: ReportReplySpeed) => SPEED.reduce((n, [k]) => n + r[k], 0);
-  const rows = [{ userId: 'total', name: 'Semua staf', ...speed.total }, ...speed.staff];
-  if (sum(speed.total) === 0) return null;
-  return (
-    <Section title="Kecepatan membalas pelanggan">
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Staf</TableHead>
-              <TableHead>Balasan</TableHead>
-              {SPEED.map(([key, label]) => (
-                <TableHead key={key}>{label}</TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((r) => (
-              <TableRow
-                key={r.userId}
-                className={r.userId === 'total' ? 'font-semibold' : undefined}
-              >
-                <TableCell className="font-medium">{r.name}</TableCell>
-                <TableCell className="tabular-nums">{sum(r)}</TableCell>
-                {SPEED.map(([key]) => (
-                  <TableCell key={key} className="tabular-nums">
-                    {r[key]} ({percent(r[key], sum(r))})
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <p className="mt-3 max-w-prose text-xs text-muted-foreground">
-        Tiap pesan pelanggan yang dibalas staf dihitung sekali, diukur dari pesan pelanggan pertama
-        yang menunggu sampai balasan pertama staf. Waktu malam dan hari libur ikut dihitung. Yang
-        belum dibalas ada di daftar Belum dibalas.
-      </p>
-    </Section>
-  );
-}
-
-function FollowUpSection({ outreach }: { outreach: Outreach }) {
-  if (outreach.current.notReplied === 0) return null;
-  const rows = [
-    { userId: 'total', name: 'Semua staf', ...outreach.current },
-    ...outreach.staff.filter((s) => s.notReplied > 0),
-  ];
-  return (
-    <Section title="Tindak lanjut nomor yang tidak membalas">
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Staf</TableHead>
-              <TableHead>Tidak membalas</TableHead>
-              <TableHead>Tanpa tindak lanjut</TableHead>
-              <TableHead>1 kali</TableHead>
-              <TableHead>2 kali atau lebih</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((r) => (
-              <TableRow
-                key={r.userId}
-                className={r.userId === 'total' ? 'font-semibold' : undefined}
-              >
-                <TableCell className="font-medium">{r.name}</TableCell>
-                <TableCell className="tabular-nums">{r.notReplied}</TableCell>
-                <TableCell className="tabular-nums">
-                  {r.noFollowUp} ({percent(r.noFollowUp, r.notReplied)})
-                </TableCell>
-                <TableCell className="tabular-nums">{r.followedOnce}</TableCell>
-                <TableCell className="tabular-nums">{r.followedMore}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      {outreach.toFollow && outreach.toFollow.items.length > 0 && (
-        <div className="mt-5">
-          <h4 className="text-sm font-semibold">Perlu dikejar ({outreach.toFollow.total})</h4>
-          <p className="text-xs text-muted-foreground">
-            Tidak membalas dan belum pernah ditindaklanjuti. Yang terbaru dihubungi di atas
-            {outreach.toFollow.total > outreach.toFollow.items.length
-              ? `; ${outreach.toFollow.items.length} teratas dari ${outreach.toFollow.total}`
-              : ''}
-            .
-          </p>
-          <ul className="mt-2 space-y-1.5 text-sm">
-            {outreach.toFollow.items.map((i) => (
-              <li key={i.chatId}>
-                <ChatLink chat={i} />{' '}
-                <span className="text-muted-foreground">
-                  · {i.staffName} · dihubungi {formatDateTime(i.contactedAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <p className="mt-3 max-w-prose text-xs text-muted-foreground">
-        Dari nomor yang tidak membalas dalam 3 hari: berapa kali staf menghubungi lagi dalam 3 hari
-        itu. Pesan yang berjarak kurang dari 6 jam dari pesan sebelumnya (misalnya suara lalu teks)
-        dianggap satu kontak.
-      </p>
-    </Section>
-  );
-}
 
 function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
   if (!campaigns.length) return null;
@@ -491,8 +252,16 @@ function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
                 <TableCell className="tabular-nums">{c.replied}</TableCell>
                 <TableCell className="tabular-nums">{c.waiting}</TableCell>
                 <TableCell className="tabular-nums">{c.notReplied}</TableCell>
-                <TableCell className="tabular-nums">
+                <TableCell
+                  className={cn(
+                    'tabular-nums',
+                    c.replied + c.notReplied < MIN_RATE_SAMPLE && 'text-muted-foreground',
+                  )}
+                >
                   {percent(c.replied, c.replied + c.notReplied)}
+                  {c.replied + c.notReplied < MIN_RATE_SAMPLE && (
+                    <span className="block text-xs">sampel kecil</span>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -508,7 +277,7 @@ function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
   );
 }
 
-function Cold({ cold }: { cold: NonNullable<ReportMetrics['cold']> }) {
+function Cold({ cold, ai }: { cold: NonNullable<ReportMetrics['cold']>; ai: boolean }) {
   return (
     <Section title={`Prospek dingin (${cold.total})`}>
       {cold.items.length ? (
@@ -518,7 +287,7 @@ function Cold({ cold }: { cold: NonNullable<ReportMetrics['cold']> }) {
               <li key={c.chatId}>
                 <ChatLink chat={c} />
                 <span className="block text-muted-foreground">
-                  {c.stage ? `${stageLabel(c.stage)}, ` : ''}
+                  {ai && c.stage ? `${stageLabel(c.stage)}, ` : ''}
                   {c.staffName}
                 </span>
                 <span className="block text-muted-foreground">
@@ -543,11 +312,21 @@ function Cold({ cold }: { cold: NonNullable<ReportMetrics['cold']> }) {
   );
 }
 
-function Detail({ report }: { report: ReportDetailDto }) {
+function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: string }) {
   const m = report.metrics!;
+  // Bagian AI hanya untuk laporan tersimpan yang memang dibuat dengan AI.
+  const ai = report.withAi && !HIDE_REPORT_AI;
   const n = report.narrative;
-  const show = (key: keyof ReportTotals, t: ReportTotals) =>
-    key === 'medianReplyMinutes' ? minutes(t[key]) : String(t[key]);
+  const trend = useReportTrend();
+  const baseline = baselineOf(trend.data ?? [], report.periodStart);
+  const insights = buildInsights({
+    outreach: m.outreach ?? null,
+    totals: m.current,
+    previousTotals: m.previous,
+    baseline,
+    claims: m.claims.length,
+    hours: m.activity?.hours ?? null,
+  });
   const bars = (rows: Array<{ label: string; count: number }>) => {
     const max = Math.max(...rows.map((r) => r.count));
     return (
@@ -576,7 +355,7 @@ function Detail({ report }: { report: ReportDetailDto }) {
         <p className="hidden text-sm font-medium print:block">{periodLabel(report)}</p>
         <div className="flex flex-wrap gap-2 print:hidden">
           <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
-            <a href={downloadUrl(`/reports/${report.id}/export`, {})} download>
+            <a href={exportHref} download>
               <Download /> Unduh CSV
             </a>
           </Button>
@@ -585,14 +364,14 @@ function Detail({ report }: { report: ReportDetailDto }) {
           </Button>
         </div>
       </div>
-      {m.ai.note && (
+      {!HIDE_REPORT_AI && m.ai.enabled && m.ai.note && (
         <p role="status" className="rounded-md border bg-muted p-3 text-sm">
           {m.ai.note}
         </p>
       )}
 
-      {n && (
-        <Section title="Ringkasan dan langkah berikutnya">
+      {ai && n && (
+        <Section title="Ringkasan dan langkah berikutnya" ai="Ditulis AI">
           <p className="max-w-prose text-sm leading-relaxed">{n.summary}</p>
           {n.actions.length > 0 && (
             <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm">
@@ -642,74 +421,32 @@ function Detail({ report }: { report: ReportDetailDto }) {
         </Section>
       )}
 
-      <Card className="p-5">
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-4">
-          {NUMBERS.map(([key, label]) => (
-            <div key={key}>
-              <dt className="text-sm text-muted-foreground">{label}</dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">{show(key, m.current)}</dd>
-              <dd className="text-xs text-muted-foreground">Sebelumnya: {show(key, m.previous)}</dd>
-            </div>
-          ))}
-          <div>
-            <dt className="text-sm text-muted-foreground">Minta berhenti dihubungi</dt>
-            <dd className="mt-1 text-2xl font-semibold tabular-nums">{m.optOuts.current}</dd>
-            <dd className="text-xs text-muted-foreground">Sebelumnya: {m.optOuts.previous}</dd>
-          </div>
-          <div>
-            <dt className="text-sm text-muted-foreground">Kirim terjadwal terkirim</dt>
-            <dd className="mt-1 text-2xl font-semibold tabular-nums">{m.broadcast.sent}</dd>
-            <dd className="text-xs text-muted-foreground">Gagal: {m.broadcast.failed}</dd>
-          </div>
-        </dl>
-      </Card>
-
-      {m.outreach && <OutreachSection outreach={m.outreach} />}
-      {m.outreach && <FollowUpSection outreach={m.outreach} />}
-      {m.replySpeed && <ReplySpeedSection speed={m.replySpeed} />}
-      {m.campaigns && <CampaignSection campaigns={m.campaigns} />}
-
-      {m.funnel && m.funnel.stages[0]!.reached > 0 && <Funnel funnel={m.funnel} />}
-
-      {m.claims.length > 0 && (
-        <Card className="border-destructive/50">
-          <CardHeader>
-            <CardTitle className="text-destructive">Pesan staf berisi klaim terlarang</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="space-y-3 text-sm">
-              {m.claims.map((c, i) => (
-                <li key={i}>
-                  <p>
-                    <ChatLink chat={c} /> · {c.staffName} · {formatDateTime(c.sentAt)}
-                  </p>
-                  <p className="text-muted-foreground">{c.label}</p>
-                  <p className="mt-0.5 [overflow-wrap:anywhere]">“{c.quote}”</p>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
+      {ai && (
+        <GroupHeading
+          title="Angka dari data chat"
+          note="Dihitung kode, tanpa AI. Bagian dengan bingkai putus-putus dan penanda AI berasal dari AI."
+        />
       )}
+      <Summary insights={insights} />
+      <KpiRow m={m} baseline={baseline} />
+      <ActivityStrip m={m} />
+      {m.outreach && <ReachSection o={m.outreach.current} ai={ai} />}
+      <ActionPanel m={m} />
+      <StaffTable m={m} baseline={baseline} ai={ai} />
+      {m.replySpeed && <SpeedSection speed={m.replySpeed} />}
+      {m.activity && <ActivitySection activity={m.activity} />}
+      {m.campaigns && <CampaignSection campaigns={m.campaigns} />}
+      {m.cold && <Cold cold={m.cold} ai={ai} />}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Section title="Belum dibalas">
-          {m.unanswered.length ? (
-            <ul className="space-y-2 text-sm">
-              {m.unanswered.map((u) => (
-                <li key={u.chatId}>
-                  <ChatLink chat={u} />
-                  <span className="block text-muted-foreground">
-                    {u.staffName} · menunggu sejak {formatDateTime(u.waitingSince)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">Tidak ada chat yang menunggu balasan.</p>
-          )}
-        </Section>
-        <Section title="Pelanggan prioritas">
+      {ai && (
+        <GroupHeading
+          title="Analisis AI dari isi chat"
+          note="Dibaca AI dari percakapan pelanggan. Bisa keliru, jadi periksa chatnya sebelum bertindak."
+        />
+      )}
+      {ai && m.funnel && m.funnel.stages[0]!.reached > 0 && <Funnel funnel={m.funnel} />}
+      {ai && (
+        <Section title="Pelanggan prioritas" ai="Dibaca AI">
           {m.hot.length ? (
             <ul className="space-y-3 text-sm">
               {m.hot.map((h) => (
@@ -730,42 +467,10 @@ function Detail({ report }: { report: ReportDetailDto }) {
             </p>
           )}
         </Section>
-      </div>
-
-      {m.cold && <Cold cold={m.cold} />}
-
-      {m.staff.length > 0 && (
-        <Section title="Per staf">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Staf</TableHead>
-                  {NUMBERS.map(([key, label]) => (
-                    <TableHead key={key}>{label}</TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {m.staff.map((s) => (
-                  <TableRow key={s.userId}>
-                    <TableCell className="font-medium">{s.name}</TableCell>
-                    {NUMBERS.map(([key]) => (
-                      <TableCell key={key} className="tabular-nums">
-                        {show(key, s)}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </Section>
       )}
-
       <div className="grid gap-4 lg:grid-cols-2">
-        {!m.funnel && m.stages.length > 0 && (
-          <Section title="Tahap pelanggan">
+        {ai && !m.funnel && m.stages.length > 0 && (
+          <Section title="Tahap pelanggan" ai="Dibaca AI">
             {bars(
               m.stages.map((s) => ({
                 label: CHAT_STAGE_LABELS[s.stage as keyof typeof CHAT_STAGE_LABELS],
@@ -774,8 +479,8 @@ function Detail({ report }: { report: ReportDetailDto }) {
             )}
           </Section>
         )}
-        {m.objections.length > 0 && (
-          <Section title="Keberatan pelanggan">
+        {ai && m.objections.length > 0 && (
+          <Section title="Keberatan pelanggan" ai="Dibaca AI">
             {bars(
               m.objections.map((o) => ({
                 label: CHAT_OBJECTION_LABELS[o.objection as keyof typeof CHAT_OBJECTION_LABELS],
@@ -785,80 +490,210 @@ function Detail({ report }: { report: ReportDetailDto }) {
           </Section>
         )}
       </div>
+      <Method />
+    </div>
+  );
+}
+
+function LiveRange({
+  range,
+  onChange,
+  updatedAt,
+  fetching,
+}: {
+  range: { from: string; to: string };
+  onChange: (r: { from: string; to: string }) => void;
+  updatedAt: number;
+  fetching: boolean;
+}) {
+  const parsed = reportCreateSchema.safeParse(range);
+  const today = last7Days().to;
+  return (
+    <Card className="space-y-3 p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        {(['from', 'to'] as const).map((key) => (
+          <div key={key} className="space-y-1.5">
+            <Label htmlFor={`live-${key}`}>{key === 'from' ? 'Dari' : 'Sampai'}</Label>
+            <Input
+              id={`live-${key}`}
+              type="date"
+              max={today}
+              value={range[key]}
+              onChange={(e) => onChange({ ...range, [key]: e.target.value })}
+              className="min-h-11 sm:min-h-9"
+            />
+          </div>
+        ))}
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11 sm:min-h-9"
+          onClick={() => onChange(last7Days())}
+        >
+          7 hari terakhir
+        </Button>
+      </div>
+      {!parsed.success ? (
+        <p role="alert" className="text-sm text-destructive">
+          {parsed.error.issues[0]?.message}
+        </p>
+      ) : (
+        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+          {fetching && <Loader2 className="size-3.5 animate-spin" />}
+          Angka langsung dari data chat, diperbarui otomatis tiap menit.
+          {updatedAt > 0 &&
+            ` Terakhir ${new Intl.DateTimeFormat('id-ID', { timeStyle: 'medium', timeZone: WIB }).format(updatedAt)} WIB.`}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+type ViewState = {
+  r: ReportDetailDto | undefined;
+  err: unknown;
+  pending: boolean;
+  hidden?: boolean;
+};
+
+function ReportView({ v, exportHref }: { v: ViewState; exportHref: string }) {
+  const { r, err, pending } = v;
+  if (v.hidden) return null;
+  if (pending) return <Skeleton className="h-48 w-full" />;
+  if (err)
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {errorText(err)}
+      </p>
+    );
+  if (!r) return null;
+  if (r.status === 'FAILED')
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {r.errorMessage}
+      </p>
+    );
+  if (r.status !== 'DONE' || !r.metrics)
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" /> Laporan sedang disusun.
+        {HIDE_REPORT_AI ? '' : ' Dengan AI, bisa beberapa menit.'}
+      </p>
+    );
+  return <Detail report={r} exportHref={exportHref} />;
+}
+
+/** Penanda tetap di atas laporan tersimpan: dibuat dengan AI atau tidak. */
+function ModeBanner({ report }: { report: ReportDto }) {
+  const ai = report.withAi && !HIDE_REPORT_AI;
+  return (
+    <div
+      role="status"
+      className={cn(
+        'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-4 py-3 text-sm print:hidden',
+        ai ? 'border-dashed border-primary/60' : 'bg-muted/40',
+      )}
+    >
+      <Badge variant={ai ? 'default' : 'secondary'}>{ai ? 'Dengan AI' : 'Tanpa AI'}</Badge>
+      <span className="text-muted-foreground">
+        {ai
+          ? 'Ringkasan dan analisis dibaca AI dari isi chat, bisa keliru. Angka tetap dihitung kode.'
+          : 'Seluruh isi laporan ini dihitung kode dari data chat.'}
+      </span>
     </div>
   );
 }
 
 export function ReportsPage() {
   const reports = useReports();
+  const [tab, setTab] = useState<'live' | 'saved'>('live');
+  const [range, setRange] = useState(last7Days);
   const [picked, setPicked] = useState<string | null>(null);
-  const id = picked ?? reports.data?.[0]?.id ?? null;
-  const report = useReport(id);
-  const r = report.data;
+  const valid = reportCreateSchema.safeParse(range).success;
+  const live = useLiveReport(range, tab === 'live' && valid);
+  // Tab tersimpan membuka laporan terbaru bila belum memilih.
+  const savedId = picked ?? reports.data?.[0]?.id ?? null;
+  const saved = useReport(tab === 'saved' ? savedId : null);
+  const savedItem = reports.data?.find((x) => x.id === savedId);
 
   return (
     <>
       <PageHeader
         title="Laporan"
-        description="Ringkasan WhatsApp semua staf. Dibuat otomatis tiap Senin pukul 06.00 WIB."
+        description="Angka WhatsApp semua staf, dihitung langsung dari data chat. Laporan mingguan tersimpan otomatis tiap Senin pukul 06.00 WIB untuk grafik tren."
         actions={
-          <Button asChild variant="outline" className="min-h-11 print:hidden sm:min-h-9">
-            <Link href="/reports/costs">Biaya laporan</Link>
-          </Button>
+          HIDE_REPORT_AI ? undefined : (
+            <Button asChild variant="outline" className="min-h-11 print:hidden sm:min-h-9">
+              <Link href="/reports/costs">Biaya laporan</Link>
+            </Button>
+          )
         }
       />
-      <div className="space-y-4">
-        <div className="print:hidden">
-          <Generator />
-        </div>
-        <TrendSection />
-        {reports.isLoading ? (
-          <Skeleton className="h-48 w-full" />
-        ) : reports.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {errorText(reports.error)}
-          </p>
-        ) : !reports.data?.length ? (
-          <Card>
-            <EmptyState
-              icon={FileText}
-              title="Belum ada laporan"
-              description="Pilih rentang tanggal lalu tekan Buat laporan."
+      <Tabs value={tab} onValueChange={(t) => setTab(t as 'live' | 'saved')}>
+        <TabsList className="print:hidden">
+          <TabsTrigger value="live">Langsung (tanpa AI)</TabsTrigger>
+          <TabsTrigger value="saved">
+            {HIDE_REPORT_AI ? 'Laporan tersimpan' : 'Tersimpan (bisa dengan AI)'}
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="live" className="space-y-4">
+          <div className="print:hidden">
+            <LiveRange
+              range={range}
+              onChange={setRange}
+              updatedAt={live.dataUpdatedAt}
+              fetching={live.isFetching}
             />
-          </Card>
-        ) : (
-          <>
-            <div className="space-y-1.5 print:hidden">
-              <Label htmlFor="report-picker">Laporan yang ditampilkan</Label>
-              <select
-                id="report-picker"
-                value={id ?? ''}
-                onChange={(e) => setPicked(e.target.value)}
-                className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm sm:min-h-9 sm:w-auto"
-              >
-                {reports.data.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {periodLabel(x)} ({x.weekly ? 'mingguan' : 'manual'}, {STATUS_LABELS[x.status]})
-                  </option>
-                ))}
-              </select>
+          </div>
+          <ReportView
+            v={{ r: live.data, err: live.error, pending: live.isPending, hidden: !valid }}
+            exportHref={downloadUrl('/reports/live/export', range)}
+          />
+        </TabsContent>
+        <TabsContent value="saved" className="space-y-4">
+          {!HIDE_REPORT_AI && (
+            <div className="print:hidden">
+              <Generator onCreated={() => setPicked(null)} />
             </div>
-            {!r ? (
-              <Skeleton className="h-48 w-full" />
-            ) : r.status === 'FAILED' ? (
-              <p role="alert" className="text-sm text-destructive">
-                {r.errorMessage}
-              </p>
-            ) : r.status !== 'DONE' || !r.metrics ? (
-              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" /> Laporan sedang disusun. Dengan AI, bisa
-                beberapa menit.
-              </p>
-            ) : (
-              <Detail report={r} />
-            )}
-          </>
-        )}
+          )}
+          {reports.isPending ? (
+            <Skeleton className="h-48 w-full" />
+          ) : !reports.data?.length ? (
+            <p className="text-sm text-muted-foreground">
+              Belum ada laporan tersimpan. Laporan mingguan dibuat otomatis tiap Senin pukul 06.00
+              WIB
+              {HIDE_REPORT_AI ? '.' : ', atau buat sendiri di atas.'}
+            </p>
+          ) : (
+            <>
+              <div className="space-y-1.5 print:hidden">
+                <Label htmlFor="report-picker">Laporan yang ditampilkan</Label>
+                <select
+                  id="report-picker"
+                  value={savedId ?? ''}
+                  onChange={(e) => setPicked(e.target.value)}
+                  className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm sm:min-h-9 sm:w-auto"
+                >
+                  {reports.data.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {periodLabel(x)} ({x.weekly ? 'mingguan' : 'manual'},{' '}
+                      {STATUS_LABELS[x.status]}
+                      {HIDE_REPORT_AI ? '' : x.withAi ? ', dengan AI' : ', tanpa AI'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {savedItem && !HIDE_REPORT_AI && <ModeBanner report={savedItem} />}
+              <ReportView
+                v={{ r: saved.data, err: saved.error, pending: saved.isPending }}
+                exportHref={downloadUrl(`/reports/${savedId}/export`, {})}
+              />
+            </>
+          )}
+        </TabsContent>
+      </Tabs>
+      <div className="mt-4">
+        <TrendSection />
       </div>
     </>
   );
