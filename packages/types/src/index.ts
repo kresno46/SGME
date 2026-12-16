@@ -1060,6 +1060,25 @@ export interface ReportCampaign {
   notReplied: number;
 }
 
+/** Satu minggu pada grafik tren, diambil dari laporan mingguan seperti saat laporan itu dibuat. */
+export interface ReportTrendPoint {
+  reportId: string;
+  periodStart: string;
+  activeChats: number;
+  unanswered: number;
+  /** Median menit staf membalas pelanggan; null bila tidak ada balasan */
+  medianReplyMinutes: number | null;
+  /** Null pada laporan yang dibuat sebelum jangkauan nomor tersedia */
+  outreach: { contacted: number; replied: number; waiting: number; notReplied: number } | null;
+  staff: Array<{
+    userId: string;
+    name: string;
+    contacted: number;
+    replied: number;
+    notReplied: number;
+  }>;
+}
+
 export interface ReportMetrics {
   current: ReportTotals;
   previous: ReportTotals;
@@ -1093,6 +1112,8 @@ export interface ReportMetrics {
     /** Minggu lalu, dihitung ulang saat laporan ini dibuat sehingga balasan yang datang belakangan ikut terhitung */
     previous: ReportOutreach;
     staff: Array<ReportOutreach & { userId: string; name: string }>;
+    /** Nomor yang tidak membalas dan tidak pernah ditindaklanjuti, terbaru dulu (maks. 30). Tidak ada pada laporan lama. */
+    toFollow?: { total: number; items: Array<ReportChatRef & { contactedAt: string }> };
   };
   /** Tidak ada pada laporan yang dibuat sebelum sebaran waktu balas tersedia */
   replySpeed?: {

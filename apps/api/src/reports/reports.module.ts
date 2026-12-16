@@ -8,7 +8,9 @@ import {
   Post,
   Put,
   Req,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   PERMISSIONS,
   reportCreateSchema,
@@ -55,6 +57,25 @@ export class ReportsController {
   @Get('costs')
   costs() {
     return this.reports.costs();
+  }
+
+  @Get('trend')
+  trend() {
+    return this.reports.trend();
+  }
+
+  @Get(':id/export')
+  async export(
+    @CurrentUser() user: RequestUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: AuthedRequest,
+    @Res() res: Response,
+  ) {
+    const { csv, day } = await this.reports.exportCsv(user, id, requestMeta(req));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="laporan-${day}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(csv);
   }
 
   @Get(':id')

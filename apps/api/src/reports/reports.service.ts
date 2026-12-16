@@ -11,6 +11,7 @@ import {
 import type { Prisma, Report } from '@smge/database';
 import { redactPersonalData, type ReportCreateInput } from '@smge/shared';
 import type {
+  ReportTrendPoint,
   ReportChatRef,
   ReportCostsDto,
   ReportCostSum,
@@ -18,6 +19,7 @@ import type {
   ReportDto,
   ReportMetrics,
   ReportNarrative,
+  ReportReplySpeed,
   ReportSettingsDto,
 } from '@smge/types';
 import { AiService } from '../ai/ai.service';
@@ -28,6 +30,7 @@ import { BUSINESS_TIMEZONE, startOfMonth, startOfToday } from '../common/utils/r
 import { RequestMeta } from '../common/utils/request';
 import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
+import { csvSafe, toCsv } from '../whatsapp/csv';
 import {
   activeIn,
   buildMetrics,
@@ -36,6 +39,7 @@ import {
   DAY_MS,
   Period,
   UNANSWERED_LOOKBACK_MS,
+  REPLY_WINDOW_MS,
 } from './report-metrics';
 
 const AI_SETTING = 'reports.ai_chat_analysis';
@@ -159,6 +163,177 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       metrics: r.metrics as ReportMetrics | null,
       narrative: r.narrative as ReportNarrative | null,
     };
+  }
+
+  /** Dua belas minggu terakhir dari laporan mingguan, apa adanya seperti saat tiap laporan dibuat. */
+  async trend(): Promise<ReportTrendPoint[]> {
+    const rows = await this.prisma.report.findMany({
+      where: { weeklyKey: { not: null }, status: 'DONE' },
+      orderBy: { periodStart: 'desc' },
+      take: 12,
+    });
+    return rows.reverse().flatMap((r) => {
+      const m = r.metrics as ReportMetrics | null;
+      if (!m) return [];
+      const o = m.outreach?.current;
+      return [
+        {
+          reportId: r.id,
+          periodStart: r.periodStart.toISOString(),
+          activeChats: m.current.activeChats,
+          unanswered: m.current.unanswered,
+          medianReplyMinutes: m.current.medianReplyMinutes,
+          outreach: o
+            ? {
+                contacted: o.contacted,
+                replied: o.replied,
+                waiting: o.waiting,
+                notReplied: o.notReplied,
+              }
+            : null,
+          staff: (m.outreach?.staff ?? []).map((s) => ({
+            userId: s.userId,
+            name: s.name,
+            contacted: s.contacted,
+            replied: s.replied,
+            notReplied: s.notReplied,
+          })),
+        },
+      ];
+    });
+  }
+
+  /** CSV ringkas untuk dibuka di Excel: jangkauan per staf, kecepatan membalas, kirim terjadwal, dan nomor yang perlu dikejar. */
+  async exportCsv(user: RequestUser, id: string, meta: RequestMeta) {
+    const r = await this.detail(id);
+    const m = r.metrics;
+    if (r.status !== 'DONE' || !m) throw new BadRequestException('Laporan belum selesai disusun.');
+    const date = (iso: string) =>
+      new Intl.DateTimeFormat('id-ID', {
+        timeZone: BUSINESS_TIMEZONE,
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(new Date(iso));
+    const day = (iso: string) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIMEZONE }).format(new Date(iso));
+    const pct = (part: number, whole: number) =>
+      whole ? `${Math.round((part / whole) * 100)}%` : '-';
+    const n = (v: number | null | undefined) => (v === null || v === undefined ? '-' : String(v));
+    const rows: string[][] = [
+      [
+        'Laporan',
+        `${day(r.periodStart)} s.d. ${day(new Date(new Date(r.periodEnd).getTime() - 1).toISOString())}`,
+      ],
+      [],
+    ];
+
+    if (m.outreach) {
+      rows.push(
+        ['JANGKAUAN NOMOR (balasan dihitung dalam 3 hari)'],
+        [
+          'Staf',
+          'Dihubungi',
+          'Membalas',
+          'Tingkat balas',
+          'Menunggu',
+          'Tidak membalas',
+          'Membalas setelah 3 hari',
+          'Median waktu balas (menit)',
+          'Tanpa tindak lanjut',
+          'Tindak lanjut 1 kali',
+          'Tindak lanjut 2 kali atau lebih',
+          'Nomor dicek',
+          'Tanpa WhatsApp',
+          'Dilewati',
+          'Gagal kirim',
+        ],
+      );
+      const line = (name: string, o: NonNullable<ReportMetrics['outreach']>['current']) => [
+        csvSafe(name),
+        n(o.contacted),
+        n(o.replied),
+        pct(o.replied, o.replied + o.notReplied),
+        n(o.waiting),
+        n(o.notReplied),
+        n(o.lateReplies),
+        n(o.medianReplyMinutes),
+        n(o.noFollowUp),
+        n(o.followedOnce),
+        n(o.followedMore),
+        n(o.checked),
+        n(o.notOnWhatsapp),
+        n(o.skipped),
+        n(o.failed),
+      ];
+      rows.push(
+        line('Semua staf', m.outreach.current),
+        ...m.outreach.staff.map((s) => line(s.name, s)),
+        [],
+      );
+    }
+    if (m.replySpeed) {
+      rows.push(
+        ['KECEPATAN MEMBALAS PELANGGAN'],
+        [
+          'Staf',
+          'Balasan',
+          'Sampai 5 menit',
+          '5 menit sampai 1 jam',
+          '1 sampai 24 jam',
+          'Lebih dari 24 jam',
+        ],
+      );
+      const line = (name: string, x: ReportReplySpeed) => {
+        const sum = x.within5 + x.within60 + x.within1440 + x.over1440;
+        return [
+          csvSafe(name),
+          n(sum),
+          ...[x.within5, x.within60, x.within1440, x.over1440].map((v) => `${v} (${pct(v, sum)})`),
+        ];
+      };
+      rows.push(
+        line('Semua staf', m.replySpeed.total),
+        ...m.replySpeed.staff.map((s) => line(s.name, s)),
+        [],
+      );
+    }
+    if (m.campaigns?.length) {
+      rows.push(
+        ['KIRIM TERJADWAL'],
+        ['Kiriman', 'Staf', 'Terkirim', 'Membalas', 'Menunggu', 'Tidak membalas', 'Tingkat balas'],
+        ...m.campaigns.map((c) => [
+          csvSafe(c.name),
+          csvSafe(c.staffName),
+          n(c.sent),
+          n(c.replied),
+          n(c.waiting),
+          n(c.notReplied),
+          pct(c.replied, c.replied + c.notReplied),
+        ]),
+        [],
+      );
+    }
+    if (m.outreach?.toFollow?.items.length) {
+      rows.push(
+        [
+          `PERLU DIKEJAR: tidak membalas dan belum ditindaklanjuti (${m.outreach.toFollow.total}, tampil ${m.outreach.toFollow.items.length})`,
+        ],
+        ['Kontak', 'Staf', 'Dihubungi pertama (WIB)'],
+        ...m.outreach.toFollow.items.map((i) => [
+          csvSafe(i.contact),
+          csvSafe(i.staffName),
+          date(i.contactedAt),
+        ]),
+      );
+    }
+    await this.audit.log({
+      action: 'report.exported',
+      actor: user,
+      entityType: 'report',
+      entityId: id,
+      meta,
+    });
+    return { csv: toCsv(rows[0]!, rows.slice(1)), day: day(r.periodStart) };
   }
 
   async create(user: RequestUser, input: ReportCreateInput, meta: RequestMeta) {
@@ -319,7 +494,9 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           asOf.getTime() - COLD_LOOKBACK_MS,
         ),
       );
-      const conversations = await this.load(since, to);
+      // Balasan yang datang sesudah periode (sampai batas 3 hari) tetap dibaca agar jangkauan nomor tidak terlalu rendah.
+      const until = new Date(Math.min(now.getTime(), to.getTime() + REPLY_WINDOW_MS));
+      const conversations = await this.load(since, to, until);
 
       const enabled = await this.settings.getJson<boolean>(AI_SETTING, false);
       const ai = enabled
@@ -394,6 +571,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         optOuts: { current: optCurrent, previous: optPrevious },
         broadcast: { sent, failed },
         reach: {
+          asOf: until,
           names: new Map(users.map((u) => [u.id, u.name])),
           current: reachNow,
           previous: reachBefore,
@@ -450,7 +628,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
    * Percakapan per (staf, nomor pelanggan). Nomor yang dihapus dari tampilan tetap ikut, dan nomor yang
    * ditautkan ulang tidak dihitung dobel (pesan yang sama dikenali dari ID WhatsApp-nya).
    */
-  private async load(since: Date, to: Date): Promise<LoadedConversation[]> {
+  private async load(since: Date, to: Date, until: Date): Promise<LoadedConversation[]> {
     // shortcut: seluruh pesan jendela ini dibaca ke memori; agregasi di SQL bila sudah ratusan ribu pesan.
     const [chats, firsts, messages] = await Promise.all([
       this.prisma.whatsappChat.findMany({
@@ -474,7 +652,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         _min: { sentAt: true },
       }),
       this.prisma.whatsappMessage.findMany({
-        where: { sentAt: { gte: since, lt: to } },
+        where: { sentAt: { gte: since, lt: until } },
         select: {
           chatId: true,
           externalId: true,

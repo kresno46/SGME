@@ -249,10 +249,17 @@ export function outreach(input: {
   checks: NumberCheck[];
   blocked: BlockedRecipient[];
   names: Map<string, string>;
-}): { total: ReportOutreach; staff: Array<ReportOutreach & { userId: string; name: string }> } {
+  /** Nomor yang minta berhenti atau masuk daftar larangan tidak ikut daftar tindak lanjut */
+  optedOut?: Set<string>;
+}): {
+  total: ReportOutreach;
+  staff: Array<ReportOutreach & { userId: string; name: string }>;
+  toFollow: NonNullable<NonNullable<ReportMetrics['outreach']>['toFollow']>;
+} {
   const { period: p, asOf } = input;
   const byOwner = new Map<string, ReportOutreach>();
   const minutes = new Map<string, number[]>();
+  const toFollow: Array<ReportChatRef & { contactedAt: string }> = [];
   const of = (id: string) => {
     let o = byOwner.get(id);
     if (!o) byOwner.set(id, (o = emptyOutreach()));
@@ -281,8 +288,11 @@ export function outreach(input: {
       o.notReplied++;
       if (wait !== null) o.lateReplies++;
       const n = followUps(msgs, first);
-      if (n === 0) o.noFollowUp++;
-      else if (n === 1) o.followedOnce++;
+      if (n === 0) {
+        o.noFollowUp++;
+        if (wait === null && !(c.phone && input.optedOut?.has(c.phone)))
+          toFollow.push({ ...c.ref, contactedAt: first.sentAt.toISOString() });
+      } else if (n === 1) o.followedOnce++;
       else o.followedMore++;
     }
   }
@@ -302,7 +312,8 @@ export function outreach(input: {
   });
   total.medianReplyMinutes = median([...minutes.values()].flat());
   staff.sort((a, b) => b.contacted - a.contacted || a.name.localeCompare(b.name));
-  return { total, staff };
+  toFollow.sort((a, b) => b.contactedAt.localeCompare(a.contactedAt));
+  return { total, staff, toFollow: { total: toFollow.length, items: toFollow.slice(0, 30) } };
 }
 
 const speedBucket = (minutes: number): keyof ReportReplySpeed =>
@@ -401,6 +412,8 @@ export function buildMetrics(input: {
   optOuts: ReportMetrics['optOuts'];
   broadcast: ReportMetrics['broadcast'];
   reach: {
+    /** Sampai kapan balasan terbaca: sekarang, paling lambat 3 hari setelah periode */
+    asOf: Date;
     names: Map<string, string>;
     current: { checks: NumberCheck[]; blocked: BlockedRecipient[] };
     previous: { checks: NumberCheck[]; blocked: BlockedRecipient[] };
@@ -497,25 +510,31 @@ export function buildMetrics(input: {
     objections,
     claims,
     outreach: (() => {
-      // Minggu lalu diukur sampai sekarang agar balasan yang datang belakangan ikut terhitung.
+      // Kedua periode diukur sampai reach.asOf agar balasan yang datang belakangan ikut terhitung.
       const now = outreach({
         conversations: convs,
         period: current,
-        asOf: current.asOf,
+        asOf: input.reach.asOf,
         names: input.reach.names,
+        optedOut,
         ...input.reach.current,
       });
       const before = outreach({
         conversations: convs,
         period: previous,
-        asOf: current.asOf,
+        asOf: input.reach.asOf,
         names: input.reach.names,
         ...input.reach.previous,
       });
-      return { current: now.total, previous: before.total, staff: now.staff };
+      return {
+        current: now.total,
+        previous: before.total,
+        staff: now.staff,
+        toFollow: now.toFollow,
+      };
     })(),
     replySpeed: replySpeed(convs, current, input.reach.names),
-    campaigns: campaigns(input.reach.sent, convs, current.asOf, input.reach.names),
+    campaigns: campaigns(input.reach.sent, convs, input.reach.asOf, input.reach.names),
     funnel: buildFunnel(active, current.asOf),
     cold: coldLeads(convs, current.asOf, optedOut),
     ai: input.ai,

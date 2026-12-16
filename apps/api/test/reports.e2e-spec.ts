@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { redactPersonalData } from '@smge/shared';
+import type { ReportMetrics } from '@smge/types';
 import type { LlmProvider, LlmRequest, LlmResponse } from '../src/ai/providers/llm-provider';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { SettingsService } from '../src/common/settings.service';
@@ -282,12 +283,83 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(o.staff[0]).toMatchObject({ userId: operatorId, contacted: 3, replied: 1 });
   });
 
+  it('laporan periode lama membaca balasan yang datang setelah periode, sampai batas 3 hari', async () => {
+    const live = await session('s1');
+    await chat(live.id, '6281800000001', 'Gina', [
+      ['OUTBOUND', '2026-11-08T20:00:00', 'Halo Gina'],
+      ['INBOUND', '2026-11-10T10:00:00', 'Halo juga'],
+    ]);
+    await chat(live.id, '6281800000002', 'Hadi', [
+      ['OUTBOUND', '2026-11-08T20:00:00', 'Halo Hadi'],
+      ['INBOUND', '2026-11-11T22:00:00', 'Telat sedikit'],
+    ]);
+    await prisma.report.create({
+      data: { periodStart: at('2026-11-02T00:00:00'), periodEnd: at('2026-11-09T00:00:00') },
+    });
+    await reports.tick(at('2026-11-20T07:00:00'));
+    const row = await prisma.report.findFirstOrThrow({ where: { weeklyKey: null } });
+    const o = (row.metrics as unknown as ReportMetrics).outreach!.current;
+    // Gina membalas 14 jam setelah periode berakhir dan terhitung; Hadi membalas 3 hari 2 jam kemudian: terlambat.
+    expect(o).toMatchObject({
+      contacted: 2,
+      replied: 1,
+      waiting: 0,
+      notReplied: 1,
+      lateReplies: 1,
+    });
+  });
+
+  it('daftar perlu dikejar, tren mingguan, dan ekspor CSV', async () => {
+    const live = await session('s1');
+    await chat(live.id, '6281900000001', '=HYPERLINK("http://x")', [
+      ['OUTBOUND', '2026-11-03T09:00:00', 'Halo'],
+    ]);
+    await chat(live.id, '6281900000002', 'Intan', [
+      ['OUTBOUND', '2026-11-03T09:00:00', 'Halo'],
+      ['OUTBOUND', '2026-11-03T20:00:00', 'Halo lagi'],
+    ]);
+    await chat(live.id, '6281900000003', 'Joko', [
+      ['OUTBOUND', '2026-11-03T09:00:00', 'Halo'],
+      ['INBOUND', '2026-11-03T10:00:00', 'Ya'],
+    ]);
+    const r = await weekly();
+    const toFollow = r.metrics.outreach.toFollow;
+    // Hanya yang tidak membalas dan tidak pernah ditindaklanjuti; Intan sudah dikejar sekali.
+    expect(toFollow.total).toBe(1);
+    expect(toFollow.items[0]).toMatchObject({ contact: '=HYPERLINK("http://x")', openable: true });
+    expect(r.metrics.outreach.current).toMatchObject({
+      noFollowUp: 1,
+      followedOnce: 1,
+      replied: 1,
+    });
+
+    const trend = (await root.agent.get('/api/reports/trend').expect(200)).body;
+    expect(trend).toHaveLength(1);
+    expect(trend[0]).toMatchObject({
+      reportId: r.id,
+      outreach: { contacted: 3, replied: 1, notReplied: 2 },
+      staff: [{ userId: operatorId, contacted: 3 }],
+    });
+
+    const res = await root.agent.get(`/api/reports/${r.id}/export`).expect(200);
+    expect(res.headers['content-type']).toContain('text/csv');
+    expect(res.headers['content-disposition']).toContain('laporan-2026-11-02.csv');
+    expect(res.text).toContain('JANGKAUAN NOMOR');
+    expect(res.text).toContain('PERLU DIKEJAR');
+    // Nama yang diawali rumus diberi tanda kutip agar Excel tidak menjalankannya.
+    expect(res.text).toContain(`'=HYPERLINK`);
+    expect(res.text).not.toMatch(/(^|,)"?=HYPERLINK/m);
+    expect(await prisma.auditLog.count({ where: { action: 'report.exported' } })).toBe(1);
+  });
+
   it('hanya Super Admin yang boleh membuka, membuat, dan mengubah pengaturan laporan', async () => {
     for (const role of ['ADMIN', 'MARKETING_OPERATOR', 'VIEWER'] as const) {
       const s = await loginAs(app, role);
       await s.agent.get('/api/reports').expect(403);
       await s.agent.get('/api/reports/settings').expect(403);
       await s.agent.get('/api/reports/costs').expect(403);
+      await s.agent.get('/api/reports/trend').expect(403);
+      await s.agent.get('/api/reports/5a6e4f2a-0f4b-4c55-9d6a-1d2f3a4b5c6d/export').expect(403);
       await s.agent
         .post('/api/reports')
         .set('x-csrf-token', s.csrf)
