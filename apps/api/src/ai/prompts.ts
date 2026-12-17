@@ -1,4 +1,4 @@
-import { CHAT_INTERESTS, CHAT_OBJECTIONS, CHAT_STAGES } from '@smge/shared';
+import { CHAT_INTERESTS, CHAT_OBJECTIONS, CHAT_SENTIMENTS, CHAT_STAGES } from '@smge/shared';
 
 /**
  * Instruksi sistem & skema keluaran AI Sales Agent.
@@ -98,7 +98,16 @@ export const SCHEMAS = {
   chat_insight: {
     type: 'object',
     additionalProperties: false,
-    required: ['stage', 'interest', 'objections', 'summary', 'nextAction'],
+    required: [
+      'stage',
+      'interest',
+      'objections',
+      'summary',
+      'nextAction',
+      'evidence',
+      'sentiment',
+      'openQuestion',
+    ],
     properties: {
       stage: {
         type: 'string',
@@ -110,21 +119,85 @@ export const SCHEMAS = {
       objections: { type: 'array', items: { type: 'string', enum: [...CHAT_OBJECTIONS] } },
       summary: str('Ringkasan 1-2 kalimat: apa yang diminta pelanggan dan posisi terakhirnya'),
       nextAction: str('Satu langkah konkret berikutnya untuk staf'),
+      evidence: str(
+        'Kutipan pesan PELANGGAN (maks 200 karakter, disalin apa adanya) yang paling mendasari tahap ini. Kosong bila tidak ada pesan pelanggan yang relevan',
+      ),
+      sentiment: {
+        type: 'string',
+        enum: [...CHAT_SENTIMENTS],
+        description:
+          'Nada pelanggan di pesan terakhirnya: POSITIF=antusias atau terbuka; NETRAL; NEGATIF=kesal, curiga, atau menolak',
+      },
+      openQuestion: str(
+        'Pertanyaan pelanggan yang belum dijawab staf (ringkas, maks 150 karakter). Kosong bila semua pertanyaan sudah terjawab atau tidak ada',
+      ),
+    },
+  },
+  report_qa: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['answer', 'enoughData'],
+    properties: {
+      answer: str('Jawaban singkat dan lugas, hanya dari data laporan'),
+      enoughData: {
+        type: 'boolean',
+        description:
+          'false bila data laporan tidak cukup untuk menjawab; jelaskan apa yang kurang di answer',
+      },
     },
   },
   sales_report: {
     type: 'object',
     additionalProperties: false,
-    required: ['summary', 'actions', 'risks', 'staffNotes'],
+    required: [
+      'summary',
+      'highlights',
+      'problems',
+      'actions',
+      'staffNotes',
+      'customerVoice',
+      'decisions',
+      'risks',
+      'dataLimits',
+    ],
     properties: {
-      summary: str('Ringkasan eksekutif 3-5 kalimat'),
-      actions: {
+      summary: str(
+        'Ringkasan eksekutif 4-6 kalimat: kondisi minggu ini, penyebab utamanya, dan hal terpenting',
+      ),
+      highlights: {
         type: 'array',
-        description: '3 sampai 5 langkah, paling penting lebih dulu',
+        description: '0 sampai 4 hal yang berjalan baik, tiap butir menyebut angkanya',
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['title', 'reason', 'who', 'refs'],
+          required: ['title', 'detail'],
+          properties: {
+            title: str('Judul pendek'),
+            detail: str('Penjelasan dengan angka dari data'),
+          },
+        },
+      },
+      problems: {
+        type: 'array',
+        description: '0 sampai 5 masalah, paling berat lebih dulu, tiap butir menyebut angkanya',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['title', 'detail', 'severity'],
+          properties: {
+            title: str('Judul pendek'),
+            detail: str('Penjelasan dengan angka dan dampaknya'),
+            severity: { type: 'string', enum: ['TINGGI', 'SEDANG', 'RENDAH'] },
+          },
+        },
+      },
+      actions: {
+        type: 'array',
+        description: '3 sampai 6 langkah, paling penting lebih dulu',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['title', 'reason', 'who', 'refs', 'priority'],
           properties: {
             title: str('Langkah yang disarankan, diawali kata kerja'),
             reason: str('Mengapa, merujuk angka atau percakapan di data'),
@@ -134,18 +207,42 @@ export const SCHEMAS = {
               items: { type: 'string' },
               description: 'Kode pelanggan terkait, mis. K3',
             },
+            priority: {
+              type: 'string',
+              enum: ['SEGERA', 'MINGGU_INI', 'BERIKUTNYA'],
+              description: 'SEGERA=hari ini atau besok; MINGGU_INI; BERIKUTNYA=bisa menunggu',
+            },
           },
         },
       },
-      risks: { type: 'array', items: { type: 'string' } },
       staffNotes: {
         type: 'array',
+        description: 'Satu butir per staf yang punya data',
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['staff', 'note'],
-          properties: { staff: str('Kode staf'), note: str('Catatan singkat untuk atasan') },
+          required: ['staff', 'strength', 'improvement'],
+          properties: {
+            staff: str('Kode staf'),
+            strength: str('Yang sudah baik, dengan angka; kosong bila tidak ada'),
+            improvement: str('Yang perlu diperbaiki, dengan angka; kosong bila tidak ada'),
+          },
         },
+      },
+      customerVoice: str(
+        'Apa yang pelanggan tanyakan, keberatkan, dan rasakan minggu ini (2-4 kalimat), dari data nada, keberatan, dan pertanyaan. Kosong bila datanya tidak ada',
+      ),
+      decisions: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '0 sampai 3 hal yang perlu diputuskan atasan, bukan staf',
+      },
+      risks: { type: 'array', items: { type: 'string' } },
+      dataLimits: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Keterbatasan data yang membuat kesimpulan kurang pasti (sampel kecil, chat belum dianalisis, periode pendek)',
       },
     },
   },

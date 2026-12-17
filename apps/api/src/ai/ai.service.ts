@@ -18,6 +18,7 @@ import {
   AI_INTERACTION_TYPE_LABELS,
   CHAT_INTERESTS,
   CHAT_OBJECTIONS,
+  CHAT_SENTIMENTS,
   CHAT_STAGES,
   CONTACT_CHANNEL_LABELS,
   detectProhibitedClaims,
@@ -95,22 +96,41 @@ const insightOut = z.object({
   objections: z.array(z.enum(CHAT_OBJECTIONS)),
   summary: z.string().min(1).max(1000),
   nextAction: z.string().max(500),
+  evidence: z.string().max(400),
+  sentiment: z.enum(CHAT_SENTIMENTS),
+  openQuestion: z.string().max(300),
 });
+const reportQaOut = z.object({ answer: z.string().min(1).max(2000), enoughData: z.boolean() });
 const salesReportOut = z.object({
   summary: z.string().min(1),
+  highlights: z.array(z.object({ title: z.string(), detail: z.string() })),
+  problems: z.array(
+    z.object({
+      title: z.string(),
+      detail: z.string(),
+      severity: z.enum(['TINGGI', 'SEDANG', 'RENDAH']),
+    }),
+  ),
   actions: z.array(
     z.object({
       title: z.string(),
       reason: z.string(),
       who: z.string(),
       refs: z.array(z.string()),
+      priority: z.enum(['SEGERA', 'MINGGU_INI', 'BERIKUTNYA']),
     }),
   ),
+  staffNotes: z.array(
+    z.object({ staff: z.string(), strength: z.string(), improvement: z.string() }),
+  ),
+  customerVoice: z.string(),
+  decisions: z.array(z.string()),
   risks: z.array(z.string()),
-  staffNotes: z.array(z.object({ staff: z.string(), note: z.string() })),
+  dataLimits: z.array(z.string()),
 });
 export type ChatInsightOutput = z.infer<typeof insightOut>;
 export type SalesReportOutput = z.infer<typeof salesReportOut>;
+export type ReportQaOutput = z.infer<typeof reportQaOut>;
 
 interface RunOptions<T> {
   type: AiInteractionType;
@@ -251,7 +271,7 @@ export class AiService {
       schemaName: 'chat_insight',
       output: insightOut,
       system: REPORT_RULES,
-      prompt: `${data('PERCAKAPAN WHATSAPP (terlama di atas)', transcript)}\n\nNilai percakapan ini.`,
+      prompt: `${data('PERCAKAPAN WHATSAPP (terlama di atas)', transcript)}\n\nNilai percakapan ini. Isi evidence dengan kutipan pesan PELANGGAN yang mendasarinya.`,
       maxTokens: 600,
       textOf: () => '',
       logInput: { chatId, reportId },
@@ -265,8 +285,23 @@ export class AiService {
       schemaName: 'sales_report',
       output: salesReportOut,
       system: REPORT_RULES,
-      prompt: `${data('DATA PERIODE', facts)}\n\nTulis laporan untuk atasan: apa yang terjadi dan apa yang harus dilakukan berikutnya.`,
-      maxTokens: 2500,
+      prompt: `${data('DATA PERIODE', facts)}\n\nTulis laporan lengkap untuk atasan: apa yang terjadi, mengapa, dan apa yang harus dilakukan berikutnya. Isi semua bagian. Setiap sorotan, masalah, dan langkah harus menyebut angka atau kode pelanggan dari data; jangan menambah angka yang tidak ada. Kosongkan bagian yang datanya tidak ada, jangan mengisinya dengan dugaan. Bandingkan dengan RATA-RATA MINGGU SEBELUMNYA dan KESIMPULAN OTOMATIS bila ada.`,
+      maxTokens: 4500,
+      textOf: () => '',
+      logInput: { reportId },
+    });
+    return out;
+  }
+
+  /** Menjawab satu pertanyaan atasan hanya dari fakta laporan (angka dan hasil analisis), tanpa membaca chat lagi. */
+  async askReport(facts: string, question: string, reportId: string): Promise<ReportQaOutput> {
+    const { out } = await this.run({
+      type: 'REPORT_QA',
+      schemaName: 'report_qa',
+      output: reportQaOut,
+      system: REPORT_RULES,
+      prompt: `${data('DATA LAPORAN', facts)}\n\n${data('PERTANYAAN ATASAN', question)}\n\nJawab hanya dari DATA LAPORAN. Bila datanya tidak memuat jawabannya, isi enoughData false dan sebut apa yang kurang. Jangan menghitung ulang angka yang tidak ada di data.`,
+      maxTokens: 800,
       textOf: () => '',
       logInput: { reportId },
     });

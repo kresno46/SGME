@@ -1,5 +1,6 @@
 import {
   CHAT_OBJECTIONS,
+  CHAT_SENTIMENTS,
   CHAT_STAGES,
   detectProhibitedClaims,
   isExplicitOptOut,
@@ -44,6 +45,9 @@ export interface ReportInsight {
   objections: string[];
   summary: string;
   nextAction: string;
+  evidence?: string;
+  sentiment?: string;
+  openQuestion?: string;
 }
 
 /** Satu pelanggan pada satu staf, sudah digabung lintas slot dan nomor, dan bebas pesan dobel. */
@@ -506,7 +510,17 @@ export function buildMetrics(input: {
       interest: c.insight!.interest,
       summary: c.insight!.summary,
       nextAction: c.insight!.nextAction,
+      evidence: c.insight!.evidence,
     }));
+
+  const sentiment = CHAT_SENTIMENTS.map((s) => ({
+    sentiment: s,
+    count: active.filter((c) => c.insight?.sentiment === s).length,
+  })).filter((s) => s.count);
+  const openQuestions = active
+    .filter((c) => c.insight?.openQuestion && !(c.phone && optedOut.has(c.phone)))
+    .slice(0, 10)
+    .map((c) => ({ ...c.ref, question: c.insight!.openQuestion! }));
 
   const claims = active
     .flatMap((c) =>
@@ -537,6 +551,8 @@ export function buildMetrics(input: {
     staff,
     unanswered,
     hot,
+    sentiment,
+    openQuestions,
     stages,
     objections,
     claims,

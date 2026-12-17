@@ -47,14 +47,29 @@ export class SimulatedProvider implements LlmProvider {
         objections: [],
         summary: `${tag} Contoh ringkasan percakapan.`,
         nextAction: `${tag} Contoh langkah untuk staf`,
+        evidence: 'Contoh kutipan pesan pelanggan',
+        sentiment: 'NETRAL',
+        openQuestion: '',
       },
+      report_qa: { answer: `${tag} Contoh jawaban dari data laporan.`, enoughData: true },
       sales_report: {
         summary: `${tag} Contoh ringkasan eksekutif.`,
+        highlights: [],
+        problems: [],
         actions: [
-          { title: `${tag} Contoh langkah`, reason: 'Contoh alasan', who: 'Tim', refs: [] },
+          {
+            title: `${tag} Contoh langkah`,
+            reason: 'Contoh alasan',
+            who: 'Tim',
+            refs: [],
+            priority: 'MINGGU_INI',
+          },
         ],
-        risks: [],
         staffNotes: [],
+        customerVoice: '',
+        decisions: [],
+        risks: [],
+        dataLimits: [],
       },
     };
     const output = outputs[req.schemaName];

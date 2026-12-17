@@ -9,8 +9,16 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Prisma, Report } from '@smge/database';
-import { redactPersonalData, type ReportCreateInput } from '@smge/shared';
+import {
+  baselineOf,
+  buildInsights,
+  redactPersonalData,
+  type ReportCreateInput,
+  type ReportVerdictInput,
+} from '@smge/shared';
 import type {
+  ReportAccuracyDto,
+  ReportAnswerDto,
   ReportTrendPoint,
   ReportChatRef,
   ReportCostsDto,
@@ -446,6 +454,56 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.getSettings();
   }
 
+  /** Penilaian staf atas analisis AI: jumlah benar dan salah, dan chat mana yang sudah dinilai. */
+  async accuracy(): Promise<ReportAccuracyDto> {
+    const rows = await this.prisma.whatsappChatInsight.findMany({
+      where: { verdict: { not: null } },
+      select: { chatId: true, verdict: true },
+    });
+    const verdicts: ReportAccuracyDto['verdicts'] = {};
+    for (const r of rows) verdicts[r.chatId] = r.verdict as 'RIGHT' | 'WRONG';
+    const right = rows.filter((r) => r.verdict === 'RIGHT').length;
+    return { right, wrong: rows.length - right, verdicts };
+  }
+
+  async setVerdict(
+    user: RequestUser,
+    chatId: string,
+    verdict: ReportVerdictInput['verdict'],
+    meta: RequestMeta,
+  ) {
+    const { count } = await this.prisma.whatsappChatInsight.updateMany({
+      where: { chatId },
+      data: { verdict, verdictAt: verdict ? new Date() : null },
+    });
+    if (!count) throw new NotFoundException('Analisis chat tidak ditemukan.');
+    await this.audit.log({
+      action: 'report.insight_rated',
+      actor: user,
+      entityType: 'whatsapp_chat',
+      entityId: chatId,
+      metadata: { verdict },
+      meta,
+    });
+    return this.accuracy();
+  }
+
+  /** Tanya jawab atas laporan tersimpan. Hanya memakai angka dan hasil analisis di laporan itu. */
+  async ask(id: string, question: string): Promise<ReportAnswerDto> {
+    if (!env().REPORTS_AI_ENABLED)
+      throw new ForbiddenException('AI untuk laporan belum dinyalakan di server.');
+    const report = await this.prisma.report.findUnique({ where: { id } });
+    if (!report) throw new NotFoundException('Laporan tidak ditemukan.');
+    if (report.status !== 'DONE' || !report.metrics)
+      throw new BadRequestException('Laporan belum selesai disusun.');
+    const { facts } = await this.prepare(
+      report.metrics as unknown as ReportMetrics,
+      report.periodStart,
+    );
+    const out = await this.ai.askReport(facts, redactPersonalData(question), id);
+    return { answer: out.answer, enoughData: out.enoughData };
+  }
+
   /**
    * Biaya AI per laporan dari catatan pemakaian. Panggilan yang tercatat $0 karena harga model belum diisi
    * saat itu diperkirakan dengan harga sekarang dan ditandai.
@@ -477,7 +535,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
                sum(completion_tokens)::int AS "completionTokens",
                sum(cost_usd)::float8 AS "costUsd"
         FROM ai_interactions
-        WHERE type IN ('CHAT_INSIGHT', 'SALES_REPORT')
+        WHERE type IN ('CHAT_INSIGHT', 'SALES_REPORT', 'REPORT_QA')
         GROUP BY 1, 2, 3, 4, 5`,
       this.prisma.report.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }),
       this.ai.getSettings(),
@@ -678,7 +736,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       let narrative: ReportNarrative | null = null;
       if (enabled && metrics.current.activeChats > 0) {
         try {
-          narrative = await this.narrate(report.id, metrics);
+          narrative = await this.narrate(report.id, metrics, report.periodStart);
         } catch (e) {
           metrics.ai.note = `Ringkasan AI tidak tersedia: ${(e as Error).message}`;
         }
@@ -844,6 +902,8 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         const out = await this.ai.analyzeChat(this.transcript(c), c.chatRowId, reportId);
         const row = {
           ...out,
+          evidence: redactPersonalData(out.evidence),
+          openQuestion: redactPersonalData(out.openQuestion),
           objections: [...new Set(out.objections)],
           analyzedThrough: lastAt(c),
         };
@@ -853,7 +913,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           this.prisma.whatsappChatInsight.upsert({
             where: { chatId: c.chatRowId },
             create: { chatId: c.chatRowId, ...row },
-            update: row,
+            update: { ...row, verdict: null, verdictAt: null },
           }),
           ...(changed
             ? [this.prisma.whatsappStageEvent.create({ data: { chatId: c.chatRowId, ...event } })]
@@ -878,7 +938,29 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** Lapis 2: angka dan hasil analisis dikirim dengan kode (K1, Staf A), lalu dipetakan balik di sini. */
-  private async narrate(reportId: string, m: ReportMetrics): Promise<ReportNarrative> {
+  /** Patokan 4 minggu dan kesimpulan otomatis, supaya AI membandingkan dengan norma tim dan sejalan dengan yang tampil di halaman. */
+  private async context(m: ReportMetrics, from: Date, staffCode: Map<string, string>) {
+    const baseline = baselineOf(await this.trend(), from.toISOString());
+    const insights = buildInsights({
+      outreach: m.outreach ?? null,
+      totals: m.current,
+      previousTotals: m.previous,
+      baseline,
+      claims: m.claims.length,
+      hours: m.activity?.hours ?? null,
+    });
+    const hide = (text: string) =>
+      [...staffCode].reduce((t, [name, code]) => t.split(name).join(code), text);
+    return [
+      baseline
+        ? `RATA-RATA ${baseline.weeks} MINGGU SEBELUMNYA: tingkat balas ${baseline.replyRate === null ? 'belum cukup sampel' : `${Math.round(baseline.replyRate * 100)}%`}, median waktu balas ${baseline.medianReplyMinutes === null ? 'tidak ada' : `${baseline.medianReplyMinutes} menit`}`
+        : 'RATA-RATA MINGGU SEBELUMNYA: belum ada (kurang dari 2 laporan mingguan)',
+      'KESIMPULAN OTOMATIS (dihitung kode):',
+      ...insights.map((i) => `- ${hide(i.text)}`),
+    ];
+  }
+
+  private async prepare(m: ReportMetrics, from: Date) {
     const letters = (i: number) =>
       (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') +
       String.fromCharCode(65 + (i % 26));
@@ -901,7 +983,9 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     for (const c of m.claims)
       claimsByStaff.set(c.staffName, (claimsByStaff.get(c.staffName) ?? 0) + 1);
 
+    const context = await this.context(m, from, staffCode);
     const facts = [
+      ...context,
       `ANGKA PERIODE INI: ${JSON.stringify(m.current)}`,
       `ANGKA PERIODE SEBELUMNYA: ${JSON.stringify(m.previous)}`,
       `PERMINTAAN BERHENTI (ini/sebelumnya): ${m.optOuts.current}/${m.optOuts.previous}`,
@@ -929,6 +1013,10 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       `TAHAP PELANGGAN: ${JSON.stringify(m.stages)}`,
       `CORONG (pernah sampai tiap tahap): ${JSON.stringify(m.funnel)}`,
       `KEBERATAN: ${JSON.stringify(m.objections)}`,
+      `NADA PELANGGAN (hanya chat yang sudah dibaca ulang): ${JSON.stringify(m.sentiment ?? [])}`,
+      'PERTANYAAN PELANGGAN YANG BELUM DIJAWAB:',
+      ...(m.openQuestions ?? []).map((q) => `${customer(q)}: ${redactPersonalData(q.question)}`),
+      `CHAT DIBACA AI: ${m.ai.analyzed}; BELUM DIBACA: ${m.ai.pending}`,
       'PELANGGAN PRIORITAS:',
       ...m.hot.map(
         (h) =>
@@ -947,23 +1035,46 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       ...[...claimsByStaff].map(([name, n]) => `${staffCode.get(name)}: ${n} pesan`),
     ].join('\n');
 
-    const out = await this.ai.writeSalesReport(facts, reportId);
-
     const nameOfStaff = new Map([...staffCode].map(([name, code]) => [code, name]));
     const back = (text: string) =>
       text
         .replace(/\bStaf [A-Z]{1,2}\b/g, (code) => nameOfStaff.get(code) ?? code)
         .replace(/\bK\d{1,3}\b/g, (code) => customers.get(code)?.contact ?? code);
+    return { facts, back, customers };
+  }
+
+  private async narrate(reportId: string, m: ReportMetrics, from: Date): Promise<ReportNarrative> {
+    const { facts, back, customers } = await this.prepare(m, from);
+    const out = await this.ai.writeSalesReport(facts, reportId);
+    const text = (t: string) => back(t.trim());
+    const filled = <T>(list: T[], max: number) => list.slice(0, max);
     return {
       summary: back(out.summary),
-      actions: out.actions.slice(0, 5).map((a) => ({
+      highlights: filled(out.highlights, 4).map((h) => ({
+        title: text(h.title),
+        detail: text(h.detail),
+      })),
+      problems: filled(out.problems, 5).map((p) => ({
+        title: text(p.title),
+        detail: text(p.detail),
+        severity: p.severity,
+      })),
+      actions: filled(out.actions, 6).map((a) => ({
         title: back(a.title),
         reason: back(a.reason),
         who: back(a.who),
+        priority: a.priority,
         chats: [...new Set(a.refs)].flatMap((r) => customers.get(r.trim()) ?? []),
       })),
-      risks: out.risks.slice(0, 5).map(back),
-      staffNotes: out.staffNotes.map((s) => ({ staff: back(s.staff), note: back(s.note) })),
+      staffNotes: out.staffNotes.map((s) => ({
+        staff: back(s.staff),
+        strength: text(s.strength),
+        improvement: text(s.improvement),
+      })),
+      customerVoice: text(out.customerVoice),
+      decisions: filled(out.decisions, 3).map(text),
+      risks: filled(out.risks, 5).map(back),
+      dataLimits: filled(out.dataLimits, 4).map(text),
     };
   }
 }

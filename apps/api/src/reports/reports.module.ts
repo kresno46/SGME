@@ -14,10 +14,14 @@ import {
 import type { Response } from 'express';
 import {
   PERMISSIONS,
+  reportAskSchema,
   reportCreateSchema,
   reportSettingsSchema,
+  reportVerdictSchema,
+  type ReportAskInput,
   type ReportCreateInput,
   type ReportSettingsInput,
+  type ReportVerdictInput,
 } from '@smge/shared';
 import { AiModule } from '../ai/ai.module';
 import {
@@ -53,6 +57,21 @@ export class ReportsController {
     @Req() req: AuthedRequest,
   ) {
     return this.reports.updateSettings(user, body.aiChatAnalysis, requestMeta(req));
+  }
+
+  @Get('ai-accuracy')
+  accuracy() {
+    return this.reports.accuracy();
+  }
+
+  @Put('insights/:chatId/verdict')
+  setVerdict(
+    @CurrentUser() user: RequestUser,
+    @Param('chatId', ParseUUIDPipe) chatId: string,
+    @Body(new ZodValidationPipe(reportVerdictSchema)) body: ReportVerdictInput,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.reports.setVerdict(user, chatId, body.verdict, requestMeta(req));
   }
 
   @Get('costs')
@@ -101,6 +120,14 @@ export class ReportsController {
   @Get(':id')
   detail(@Param('id', ParseUUIDPipe) id: string) {
     return this.reports.detail(id);
+  }
+
+  @Post(':id/ask')
+  ask(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(reportAskSchema)) body: ReportAskInput,
+  ) {
+    return this.reports.ask(id, body.question);
   }
 
   @Post()

@@ -20,22 +20,42 @@ class FakeProvider implements LlmProvider {
     this.requests.push(req);
     if (this.fail) throw new Error('mati');
     const out =
-      req.schemaName === 'chat_insight'
-        ? {
-            stage: this.stage,
-            interest: 'HIGH',
-            objections: ['HARGA'],
-            summary: 'Bertanya cara daftar.',
-            nextAction: 'Kirim tautan daftar.',
-          }
-        : {
-            summary: 'Staf A punya pelanggan siap daftar, yaitu K1.',
-            actions: [
-              { title: 'Hubungi K1', reason: 'Sudah siap daftar', who: 'Staf A', refs: ['K1'] },
-            ],
-            risks: [],
-            staffNotes: [{ staff: 'Staf A', note: 'Balas lebih cepat.' }],
-          };
+      req.schemaName === 'report_qa'
+        ? { answer: 'Staf A punya satu pelanggan siap daftar.', enoughData: true }
+        : req.schemaName === 'chat_insight'
+          ? {
+              stage: this.stage,
+              interest: 'HIGH',
+              objections: ['HARGA'],
+              summary: 'Bertanya cara daftar.',
+              nextAction: 'Kirim tautan daftar.',
+              evidence: 'Cara daftar gimana? WA saya 0812 3456 7890',
+              sentiment: 'POSITIF',
+              openQuestion: 'Cara daftar gimana? Hubungi 0812 3456 7890',
+            }
+          : {
+              summary: 'Staf A punya pelanggan siap daftar, yaitu K1.',
+              highlights: [{ title: 'Pelanggan siap daftar', detail: 'K1 sudah siap daftar.' }],
+              problems: [
+                { title: 'Balasan staf lambat', detail: 'Staf A menunggu.', severity: 'TINGGI' },
+              ],
+              actions: [
+                {
+                  title: 'Hubungi K1',
+                  reason: 'Sudah siap daftar',
+                  who: 'Staf A',
+                  refs: ['K1'],
+                  priority: 'SEGERA',
+                },
+              ],
+              staffNotes: [
+                { staff: 'Staf A', strength: 'Jangkauan luas.', improvement: 'Balas lebih cepat.' },
+              ],
+              customerVoice: 'K1 menanyakan cara daftar dan bernada positif.',
+              decisions: ['Putuskan jadwal kirim ulang.'],
+              risks: [],
+              dataLimits: ['Sampel kecil.'],
+            };
     return {
       content: JSON.stringify(out),
       // OpenAI membalas nama bertanggal, bukan nama yang dikonfigurasi.
@@ -448,6 +468,30 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(r.metrics.objections).toEqual([{ objection: 'HARGA', count: 2 }]);
     expect(r.metrics.ai).toMatchObject({ analyzed: 2, pending: 0, note: null, enabled: true });
     expect(r.withAi).toBe(true);
+    // Laporan lengkap: bagian baru terisi dan kode dipetakan balik; bahan AI memuat patokan, kesimpulan, nada, dan pertanyaan.
+    expect(r.narrative).toMatchObject({
+      highlights: [{ title: 'Pelanggan siap daftar' }],
+      problems: [{ severity: 'TINGGI', detail: `${staff} menunggu.` }],
+      actions: [{ priority: 'SEGERA' }],
+      staffNotes: [{ staff, strength: 'Jangkauan luas.', improvement: 'Balas lebih cepat.' }],
+      decisions: ['Putuskan jadwal kirim ulang.'],
+      dataLimits: ['Sampel kecil.'],
+    });
+    expect(r.narrative.customerVoice).toContain('bernada positif');
+    expect(r.metrics.sentiment).toEqual([{ sentiment: 'POSITIF', count: 2 }]);
+    expect(r.metrics.openQuestions).toHaveLength(2);
+    expect(r.metrics.openQuestions[0].question).toBe('Cara daftar gimana? Hubungi [nomor]');
+    const facts = fake.requests.find((q) => q.schemaName === 'sales_report')!.user;
+    for (const part of [
+      'RATA-RATA MINGGU SEBELUMNYA',
+      'KESIMPULAN OTOMATIS',
+      'NADA PELANGGAN',
+      'PERTANYAAN PELANGGAN YANG BELUM DIJAWAB',
+      'Cara daftar gimana? Hubungi [nomor]',
+      'CHAT DIBACA AI: 2',
+    ])
+      expect(facts).toContain(part);
+    expect(facts).not.toContain('Pengguna Marketing');
     const listed = (await root.agent.get('/api/reports').expect(200)).body;
     expect(listed[0].withAi).toBe(true);
     expect(await prisma.aiInteraction.count({ where: { type: 'CHAT_INSIGHT' } })).toBe(2);
@@ -456,6 +500,106 @@ describe('Laporan untuk atasan (integration)', () => {
     await prisma.report.deleteMany();
     await weekly();
     expect(fake.requests.map((q) => q.schemaName)).toEqual(['sales_report']);
+  });
+
+  it('penilaian staf atas analisis AI: bukti tersimpan tanpa nomor, penilaian dihitung, dan dikosongkan saat dianalisis ulang', async () => {
+    await seed();
+    await enableAi();
+    const r = await weekly();
+    const hot = r.metrics.hot as Array<{ chatId: string; contact: string; evidence: string }>;
+    expect(hot[0]!.evidence).toBe('Cara daftar gimana? WA saya [nomor]');
+    const rate = (chatId: string, verdict: string | null) =>
+      root.agent
+        .put(`/api/reports/insights/${chatId}/verdict`)
+        .set('x-csrf-token', root.csrf)
+        .send({ verdict });
+
+    expect((await root.agent.get('/api/reports/ai-accuracy').expect(200)).body).toEqual({
+      right: 0,
+      wrong: 0,
+      verdicts: {},
+    });
+    await rate(hot[0]!.chatId, 'RIGHT').expect(200);
+    const after = (await rate(hot[1]!.chatId, 'WRONG').expect(200)).body;
+    expect(after).toMatchObject({ right: 1, wrong: 1 });
+    expect(after.verdicts[hot[0]!.chatId]).toBe('RIGHT');
+    await rate(hot[1]!.chatId, 'MUNGKIN').expect(400);
+    await rate('5a6e4f2a-0f4b-4c55-9d6a-1d2f3a4b5c6d', 'RIGHT').expect(404);
+    expect((await rate(hot[1]!.chatId, null).expect(200)).body).toMatchObject({
+      right: 1,
+      wrong: 0,
+    });
+
+    // Chat dengan pesan baru dianalisis ulang: penilaian lama tidak berlaku lagi.
+    await prisma.whatsappMessage.create({
+      data: {
+        chatId: hot[0]!.chatId,
+        direction: 'INBOUND',
+        status: 'RECEIVED',
+        body: 'Oke kak, saya daftar',
+        sentAt: at('2026-11-08T10:00:00'),
+        externalId: 'BARU1',
+      },
+    });
+    await prisma.report.deleteMany();
+    await weekly();
+    expect((await root.agent.get('/api/reports/ai-accuracy').expect(200)).body).toMatchObject({
+      right: 0,
+      wrong: 0,
+    });
+
+    for (const role of ['ADMIN', 'MARKETING_OPERATOR', 'VIEWER'] as const) {
+      const s = await loginAs(app, role);
+      await s.agent.get('/api/reports/ai-accuracy').expect(403);
+      await s.agent
+        .put(`/api/reports/insights/${hot[0]!.chatId}/verdict`)
+        .set('x-csrf-token', s.csrf)
+        .send({ verdict: 'RIGHT' })
+        .expect(403);
+    }
+  });
+
+  it('tanya laporan: hanya dari fakta laporan, tanpa nama atau nomor, dengan sensor pada pertanyaan', async () => {
+    await seed();
+    await enableAi();
+    const r = await weekly();
+    fake.requests = [];
+    const ask = (question: string, id = r.id) =>
+      root.agent.post(`/api/reports/${id}/ask`).set('x-csrf-token', root.csrf).send({ question });
+
+    const ok = await ask('Siapa yang perlu dikejar? Hubungi 0812 3456 7890').expect(201);
+    expect(ok.body).toEqual({
+      answer: 'Staf A punya satu pelanggan siap daftar.',
+      enoughData: true,
+    });
+    expect(fake.requests).toHaveLength(1);
+    const sent = fake.requests[0]!;
+    expect(sent.schemaName).toBe('report_qa');
+    for (const secret of ['Budi', 'Santoso', 'Sari', '3456', 'sari@contoh.id'])
+      expect(sent.user).not.toContain(secret);
+    expect(sent.user).toContain('[nomor]');
+    expect(sent.user).toContain('Siapa yang perlu dikejar?');
+    expect(await prisma.aiInteraction.count({ where: { type: 'REPORT_QA' } })).toBe(1);
+
+    await ask('?').expect(400);
+    await ask('x'.repeat(301)).expect(400);
+    await ask('Berapa chat aktif?', '5a6e4f2a-0f4b-4c55-9d6a-1d2f3a4b5c6d').expect(404);
+    fake.fail = true;
+    await ask('Berapa chat aktif minggu ini?').expect(502);
+    fake.fail = false;
+
+    env().REPORTS_AI_ENABLED = false;
+    try {
+      await ask('Berapa chat aktif minggu ini?').expect(403);
+    } finally {
+      env().REPORTS_AI_ENABLED = true;
+    }
+    const s = await loginAs(app, 'ADMIN');
+    await s.agent
+      .post(`/api/reports/${r.id}/ask`)
+      .set('x-csrf-token', s.csrf)
+      .send({ question: 'Berapa chat aktif minggu ini?' })
+      .expect(403);
   });
 
   it('biaya per laporan: harga kosong ditandai, lalu diperkirakan setelah harga diisi', async () => {
