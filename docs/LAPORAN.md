@@ -170,3 +170,23 @@ Dari atas: Kesimpulan, angka utama, aktivitas pesan, jangkauan nomor, perlu tind
 ## Ritme harian dan jam sibuk
 
 Laporan memuat `activity`: per hari (WIB) jumlah nomor dihubungi, pesan masuk, dan pesan keluar, serta sebaran pesan masuk dan keluar menurut jam 0 sampai 23. Dashboard menampilkannya sebagai grafik kecil dengan skala sendiri-sendiri; rentang 3 jam tersibuk disorot dan masuk ke kalimat Kesimpulan bila pesan masuknya minimal 20. Hanya pesan terkirim di dalam periode yang dihitung, dan "dihubungi" memakai aturan jangkauan nomor yang sama. CSV memuat bagian AKTIVITAS PER HARI dan PESAN PER JAM. Laporan lama tidak punya data ini, jadi bagiannya tidak tampil.
+
+## Mengukur dan memakai AI di laporan
+
+Hanya untuk laporan tersimpan dengan AI.
+
+- **Bukti.** Tiap analisis chat menyimpan kutipan pesan pelanggan yang mendasari tahapnya (`evidence`, nomor dan email disensor). Kutipan tampil di "Pelanggan prioritas". Analisis lama belum punya kutipan.
+- **Penilaian staf.** Di "Pelanggan prioritas", Super Admin menandai analisis Benar atau Salah (`PUT /reports/insights/:chatId/verdict`; menekan tombol yang sama lagi menghapus). `GET /reports/ai-accuracy` mengembalikan jumlah benar dan salah serta chat yang sudah dinilai. Penilaian dikosongkan bila chat itu dianalisis ulang, jadi angkanya hanya menghitung analisis yang masih berlaku. Penilaian dicatat di audit log. Yang dinilai hanya daftar prioritas, jadi angkanya bukan akurasi seluruh analisis.
+- **Tanya AI.** `POST /reports/:id/ask` menjawab satu pertanyaan (5 sampai 300 karakter) hanya dari fakta laporan itu: angka dan hasil analisis, dengan pelanggan dan staf dikirim sebagai kode. Chat tidak dibaca ulang. Pertanyaan disensor (nomor dan email); nama yang diketik di pertanyaan tidak bisa dikenali. Bila data laporan tidak memuat jawabannya, jawaban ditandai "Data laporan tidak cukup". Butuh `REPORTS_AI_ENABLED=true`. Pemakaiannya tercatat sebagai `REPORT_QA` dan ikut dihitung di halaman Biaya laporan serta batas biaya bulanan AI.
+
+## Isi laporan dengan AI
+
+Laporan yang dibuat dengan AI memuat bagian berikut (semuanya bertanda AI di halaman):
+
+- **Ringkasan dan langkah berikutnya:** ringkasan 4 sampai 6 kalimat, lalu 3 sampai 6 langkah dengan prioritas (Segera, Minggu ini, Berikutnya), penanggung jawab, alasan, dan tautan chat.
+- **Sorotan dan masalah:** hal yang berjalan baik dan yang perlu perhatian (dampak tinggi, sedang, rendah), tiap butir menyebut angka.
+- **Analisis per staf:** kekuatan dan hal yang perlu diperbaiki per staf.
+- **Suara pelanggan:** ringkasan keluhan dan pertanyaan, sebaran nada pelanggan (positif, netral, negatif), dan pertanyaan yang belum dijawab staf. Nada dan pertanyaan dibaca AI per chat, jadi baru terisi untuk chat yang dianalisis ulang sejak fitur ini ada; laporan menyebut berapa chat yang sudah dibaca.
+- **Untuk atasan:** keputusan yang perlu diambil, risiko, dan keterbatasan data.
+
+Bahan yang diterima AI selain angka periode: rata-rata 4 minggu sebelumnya, kesimpulan otomatis yang sama dengan yang tampil di halaman (nama staf diganti kode), sebaran keberatan dan nada, dan pertanyaan yang belum terjawab. AI diminta tidak menambah angka dan mengosongkan bagian yang datanya tidak ada. Laporan lama tetap terbaca: bagian yang tidak ada di data lama tidak ditampilkan. Biaya tiap laporan naik karena keluaran lebih panjang (batas 4.500 token) dan tiap chat dibaca dengan dua isian tambahan.
