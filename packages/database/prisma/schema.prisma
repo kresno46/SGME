@@ -221,6 +221,7 @@ enum AiInteractionType {
   KNOWLEDGE_QA
   CHAT_INSIGHT
   SALES_REPORT
+  REPORT_QA
 }
 
 enum AiInteractionStatus {
@@ -1305,6 +1306,15 @@ model WhatsappChatInsight {
   objections      String[]
   summary         String
   nextAction      String   @map("next_action")
+  /// Kutipan pesan pelanggan yang jadi dasar tahap; kosong pada analisis lama
+  evidence        String   @default("")
+  /// Nada pelanggan: POSITIF, NETRAL, NEGATIF; kosong pada analisis lama
+  sentiment       String   @default("")
+  /// Pertanyaan pelanggan yang belum dijawab staf; kosong bila tidak ada
+  openQuestion    String   @default("") @map("open_question")
+  /// Penilaian staf atas analisis ini: RIGHT atau WRONG. Dikosongkan saat chat dianalisis ulang.
+  verdict         String?
+  verdictAt       DateTime? @map("verdict_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
   chat            WhatsappChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
 

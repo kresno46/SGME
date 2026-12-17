@@ -1097,8 +1097,19 @@ export interface ReportMetrics {
   staff: Array<ReportTotals & { userId: string; name: string }>;
   unanswered: Array<ReportChatRef & { waitingSince: string }>;
   hot: Array<
-    ReportChatRef & { stage: string; interest: string; summary: string; nextAction: string }
+    ReportChatRef & {
+      stage: string;
+      interest: string;
+      summary: string;
+      nextAction: string;
+      /** Kutipan pesan pelanggan yang jadi dasar tahap; kosong pada laporan lama */
+      evidence?: string;
+    }
   >;
+  /** Nada pelanggan menurut AI, hanya chat yang sudah dibaca ulang sejak nada dicatat */
+  sentiment?: Array<{ sentiment: string; count: number }>;
+  /** Pertanyaan pelanggan yang belum dijawab staf menurut AI */
+  openQuestions?: Array<ReportChatRef & { question: string }>;
   stages: Array<{ stage: string; count: number }>;
   objections: Array<{ objection: string; count: number }>;
   claims: Array<ReportChatRef & { sentAt: string; label: string; quote: string }>;
@@ -1151,9 +1162,23 @@ export interface ReportMetrics {
 
 export interface ReportNarrative {
   summary: string;
-  actions: Array<{ title: string; reason: string; who: string; chats: ReportChatRef[] }>;
+  actions: Array<{
+    title: string;
+    reason: string;
+    who: string;
+    chats: ReportChatRef[];
+    /** Tidak ada pada laporan lama */
+    priority?: 'SEGERA' | 'MINGGU_INI' | 'BERIKUTNYA';
+  }>;
   risks: string[];
-  staffNotes: Array<{ staff: string; note: string }>;
+  /** Laporan lama hanya punya `note`; yang baru memisahkan kekuatan dan hal yang perlu diperbaiki. */
+  staffNotes: Array<{ staff: string; note?: string; strength?: string; improvement?: string }>;
+  /** Bagian di bawah ini tidak ada pada laporan yang dibuat sebelum laporan AI diperluas. */
+  highlights?: Array<{ title: string; detail: string }>;
+  problems?: Array<{ title: string; detail: string; severity: 'TINGGI' | 'SEDANG' | 'RENDAH' }>;
+  customerVoice?: string;
+  decisions?: string[];
+  dataLimits?: string[];
 }
 
 export interface ReportDto {
@@ -1207,4 +1232,18 @@ export interface ReportSettingsDto {
   aiChatAnalysis: boolean;
   /** Provider AI tersedia di server */
   aiReady: boolean;
+}
+
+/** Jawaban AI atas pertanyaan tentang satu laporan. */
+export interface ReportAnswerDto {
+  answer: string;
+  /** false bila data laporan tidak cukup untuk menjawab */
+  enoughData: boolean;
+}
+
+/** Penilaian staf atas analisis AI. `verdicts` berisi chat yang sudah dinilai, kuncinya ID chat di laporan. */
+export interface ReportAccuracyDto {
+  right: number;
+  wrong: number;
+  verdicts: Record<string, 'RIGHT' | 'WRONG'>;
 }

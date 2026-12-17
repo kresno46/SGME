@@ -21,6 +21,14 @@ export const CHAT_STAGE_LABELS: Record<ChatStage, string> = {
   BUKAN_PROSPEK: 'Bukan prospek',
 };
 
+export const CHAT_SENTIMENTS = ['POSITIF', 'NETRAL', 'NEGATIF'] as const;
+export type ChatSentiment = (typeof CHAT_SENTIMENTS)[number];
+export const CHAT_SENTIMENT_LABELS: Record<ChatSentiment, string> = {
+  POSITIF: 'Positif',
+  NETRAL: 'Netral',
+  NEGATIF: 'Negatif',
+};
+
 export const CHAT_INTERESTS = ['LOW', 'MEDIUM', 'HIGH'] as const;
 export type ChatInterest = (typeof CHAT_INTERESTS)[number];
 
@@ -59,6 +67,16 @@ export const reportCreateSchema = z
 export type ReportCreateInput = z.infer<typeof reportCreateSchema>;
 
 export const reportSettingsSchema = z.object({ aiChatAnalysis: z.boolean() });
+
+/** Penilaian staf atas analisis AI satu chat; null menghapus penilaian. */
+export const reportVerdictSchema = z.object({ verdict: z.enum(['RIGHT', 'WRONG']).nullable() });
+export type ReportVerdictInput = z.infer<typeof reportVerdictSchema>;
+
+export const REPORT_QUESTION_MAX = 300;
+export const reportAskSchema = z.object({
+  question: z.string().trim().min(5).max(REPORT_QUESTION_MAX),
+});
+export type ReportAskInput = z.infer<typeof reportAskSchema>;
 export type ReportSettingsInput = z.infer<typeof reportSettingsSchema>;
 
 /**

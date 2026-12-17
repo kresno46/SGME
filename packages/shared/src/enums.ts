@@ -172,6 +172,7 @@ export const AI_INTERACTION_TYPES = values(
   'KNOWLEDGE_QA',
   'CHAT_INSIGHT',
   'SALES_REPORT',
+  'REPORT_QA',
 );
 export type AiInteractionType = (typeof AI_INTERACTION_TYPES)[number];
 
