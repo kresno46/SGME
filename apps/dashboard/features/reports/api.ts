@@ -1,5 +1,7 @@
-import type { ReportCreateInput } from '@smge/shared';
+import type { ReportAskInput, ReportCreateInput, ReportVerdictInput } from '@smge/shared';
 import type {
+  ReportAccuracyDto,
+  ReportAnswerDto,
   ReportCostsDto,
   ReportDetailDto,
   ReportDto,
@@ -78,5 +80,28 @@ export function useSaveReportSettings() {
     mutationFn: (aiChatAnalysis: boolean) =>
       api.put<ReportSettingsDto>('/reports/settings', { aiChatAnalysis }),
     onSuccess: (data) => client.setQueryData([...KEY, 'settings'], data),
+  });
+}
+
+export function useReportAccuracy() {
+  return useQuery({
+    queryKey: [...KEY, 'accuracy'],
+    queryFn: () => api.get<ReportAccuracyDto>('/reports/ai-accuracy'),
+  });
+}
+
+export function useRateInsight() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, verdict }: { chatId: string } & ReportVerdictInput) =>
+      api.put<ReportAccuracyDto>(`/reports/insights/${chatId}/verdict`, { verdict }),
+    onSuccess: (data) => client.setQueryData([...KEY, 'accuracy'], data),
+  });
+}
+
+export function useAskReport(reportId: string) {
+  return useMutation({
+    mutationFn: (input: ReportAskInput) =>
+      api.post<ReportAnswerDto>(`/reports/${reportId}/ask`, input),
   });
 }

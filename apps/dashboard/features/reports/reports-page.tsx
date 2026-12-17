@@ -53,6 +53,8 @@ import {
   Summary,
 } from './overview';
 import { ActivitySection } from './activity';
+import { AccuracyNote, AskPanel, Rating } from './ai-quality';
+import { NarrativeSections } from './narrative';
 import { ChatLink, GroupHeading, Section } from './parts';
 import { TrendSection } from './trend';
 
@@ -370,56 +372,9 @@ function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: s
         </p>
       )}
 
-      {ai && n && (
-        <Section title="Ringkasan dan langkah berikutnya" ai="Ditulis AI">
-          <p className="max-w-prose text-sm leading-relaxed">{n.summary}</p>
-          {n.actions.length > 0 && (
-            <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm">
-              {n.actions.map((a, i) => (
-                <li key={i}>
-                  <p className="font-medium">{a.title}</p>
-                  <p className="text-muted-foreground">
-                    {a.reason} Penanggung jawab: {a.who}.
-                  </p>
-                  {a.chats.length > 0 && (
-                    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                      {a.chats.map((c) => (
-                        <ChatLink key={c.chatId} chat={c} />
-                      ))}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-          {n.risks.length > 0 && (
-            <>
-              <h4 className="mt-5 text-sm font-semibold">Risiko</h4>
-              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
-                {n.risks.map((r, i) => (
-                  <li key={i}>{r}</li>
-                ))}
-              </ul>
-            </>
-          )}
-          {n.staffNotes.length > 0 && (
-            <>
-              <h4 className="mt-5 text-sm font-semibold">Catatan per staf</h4>
-              <ul className="mt-1 space-y-1 text-sm">
-                {n.staffNotes.map((s, i) => (
-                  <li key={i}>
-                    <span className="font-medium">{s.staff}:</span> {s.note}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          <p className="mt-4 text-xs text-muted-foreground">
-            Ringkasan ditulis AI dari angka dan percakapan di bawah. Periksa chatnya sebelum
-            mengambil keputusan penting.
-          </p>
-        </Section>
-      )}
+      {ai && n && <NarrativeSections n={n} m={m} />}
+
+      {ai && <AskPanel reportId={report.id} />}
 
       {ai && (
         <GroupHeading
@@ -447,6 +402,7 @@ function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: s
       {ai && m.funnel && m.funnel.stages[0]!.reached > 0 && <Funnel funnel={m.funnel} />}
       {ai && (
         <Section title="Pelanggan prioritas" ai="Dibaca AI">
+          <AccuracyNote />
           {m.hot.length ? (
             <ul className="space-y-3 text-sm">
               {m.hot.map((h) => (
@@ -458,6 +414,12 @@ function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: s
                   </span>
                   <p>{h.summary}</p>
                   <p className="text-muted-foreground">Langkah: {h.nextAction}</p>
+                  {h.evidence && (
+                    <p className="text-muted-foreground">
+                      Dasar dari pesan pelanggan: “{h.evidence}”
+                    </p>
+                  )}
+                  {report.id !== 'live' && <Rating chatId={h.chatId} />}
                 </li>
               ))}
             </ul>

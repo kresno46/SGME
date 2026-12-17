@@ -49,6 +49,7 @@ const REPORT = {
         interest: 'HIGH',
         summary: 'Menanyakan cara daftar.',
         nextAction: 'Kirim tautan daftar.',
+        evidence: 'Cara daftar gimana kak?',
       },
     ],
     stages: [
@@ -56,6 +57,12 @@ const REPORT = {
       { stage: 'SIAP_DAFTAR', count: 4 },
     ],
     objections: [{ objection: 'HARGA', count: 6 }],
+    sentiment: [
+      { sentiment: 'POSITIF', count: 6 },
+      { sentiment: 'NETRAL', count: 3 },
+      { sentiment: 'NEGATIF', count: 1 },
+    ],
+    openQuestions: [{ ...chat('c-1', 'Budi Santoso'), question: 'Biaya daftarnya berapa?' }],
     outreach: {
       current: {
         contacted: 120,
@@ -194,11 +201,43 @@ const REPORT = {
         title: 'Hubungi Budi Santoso hari ini',
         reason: 'Sudah menanyakan cara daftar.',
         who: 'Rina Kartika',
+        priority: 'SEGERA',
         chats: [chat('c-1', 'Budi Santoso')],
       },
     ],
+    highlights: [{ title: 'Jangkauan naik', detail: '120 nomor dihubungi, naik dari 100.' }],
+    problems: [
+      {
+        title: 'Balasan staf lambat',
+        detail: '3 chat menunggu lebih dari 24 jam.',
+        severity: 'TINGGI',
+      },
+    ],
+    staffNotes: [
+      {
+        staff: 'Rina Kartika',
+        strength: 'Jangkauan paling luas.',
+        improvement: 'Waktu balas perlu dipercepat.',
+      },
+    ],
+    customerVoice: 'Pelanggan banyak menanyakan biaya dan cara daftar.',
+    decisions: ['Putuskan apakah promo Desember dilanjutkan.'],
     risks: ['Ada pesan yang menjanjikan profit.'],
-    staffNotes: [{ staff: 'Rina Kartika', note: 'Waktu balas perlu dipercepat.' }],
+    dataLimits: ['Hanya 10 chat yang sudah dibaca ulang untuk nada pelanggan.'],
+  },
+};
+
+// Laporan lama: narasi tanpa bagian baru dan tanpa nada atau pertanyaan terbuka.
+const REPORT_OLD = {
+  ...REPORT,
+  id: 'r-4',
+  weekly: false,
+  metrics: { ...REPORT.metrics, sentiment: undefined, openQuestions: undefined },
+  narrative: {
+    summary: 'Ringkasan laporan lama.',
+    actions: [],
+    risks: ['Risiko laporan lama.'],
+    staffNotes: [{ staff: 'Rina Kartika', note: 'Catatan lama untuk staf.' }],
   },
 };
 
@@ -245,7 +284,13 @@ async function main() {
       { name: 'smge_rt', value: 'mock', url: baseURL },
       { name: 'smge_csrf', value: 'mock', url: baseURL },
     ]);
-    const calls = { create: [], settings: [], live: [] };
+    const calls = { create: [], settings: [], live: [], rate: [], ask: [] };
+    const verdicts = {};
+    const accuracy = () => ({
+      right: Object.values(verdicts).filter((v) => v === 'RIGHT').length,
+      wrong: Object.values(verdicts).filter((v) => v === 'WRONG').length,
+      verdicts,
+    });
     let role = 'SUPER_ADMIN';
     let ai = false;
     await context.route('**/api/**', async (route) => {
@@ -275,15 +320,34 @@ async function main() {
       }
       if (path === '/reports')
         return route.fulfill({
-          json: [REPORT, { ...REPORT, id: 'r-3', weekly: false, withAi: false }],
+          json: [REPORT, { ...REPORT, id: 'r-3', weekly: false, withAi: false }, REPORT_OLD],
         });
       if (path === '/reports/costs') return route.fulfill({ json: COSTS });
+      if (path === '/reports/ai-accuracy') return route.fulfill({ json: accuracy() });
+      if (path.startsWith('/reports/insights/') && method === 'PUT') {
+        const { verdict } = request.postDataJSON();
+        const chatId = path.split('/')[3];
+        calls.rate.push({ chatId, verdict });
+        if (verdict) verdicts[chatId] = verdict;
+        else delete verdicts[chatId];
+        return route.fulfill({ json: accuracy() });
+      }
+      if (/^\/reports\/[^/]+\/ask$/.test(path)) {
+        const { question } = request.postDataJSON();
+        calls.ask.push({ id: path.split('/')[2], question });
+        return route.fulfill({
+          json: question.includes('bonus')
+            ? { answer: 'Laporan tidak memuat data bonus.', enoughData: false }
+            : { answer: 'Kejar Budi Santoso dulu, dia siap daftar.', enoughData: true },
+        });
+      }
       if (path === '/reports/live') {
         calls.live.push(Object.fromEntries(new URL(request.url()).searchParams));
         return route.fulfill({ json: { ...REPORT, id: 'live', withAi: false } });
       }
       if (path === '/reports/trend') return route.fulfill({ json: TREND });
       if (path === '/reports/r-1') return route.fulfill({ json: REPORT });
+      if (path === '/reports/r-4') return route.fulfill({ json: REPORT_OLD });
       if (path === '/reports/r-3')
         return route.fulfill({ json: { ...REPORT, id: 'r-3', weekly: false, withAi: false } });
       return route.fulfill({ json: {} });
@@ -347,6 +411,8 @@ async function main() {
       'Dibaca AI',
       'Ditulis AI',
       'Analisis AI dari isi chat',
+      'Tanya AI tentang laporan ini',
+      'Dasar dari pesan pelanggan',
     ])
       assert.equal(
         await page.getByText(text).count(),
@@ -390,6 +456,14 @@ async function main() {
       await page.getByRole('link', { name: 'Unduh CSV' }).getAttribute('href'),
       '/api/reports/r-1/export',
     );
+    // Laporan lama (narasi tanpa bagian baru) tetap terbaca.
+    await page.getByLabel('Laporan yang ditampilkan').selectOption('r-4');
+    await page.getByText('Ringkasan laporan lama.').waitFor();
+    await page.getByText('Catatan lama untuk staf.').waitFor();
+    await page.getByText('Risiko laporan lama.').waitFor();
+    for (const text of ['Sorotan dan masalah', 'Suara pelanggan', 'Perlu diputuskan'])
+      assert.equal(await page.getByText(text).count(), 0, `${text} tidak ada di laporan lama`);
+
     // Laporan tersimpan tanpa AI: ditandai "Tanpa AI" dan semua bagian AI hilang.
     await page.getByLabel('Laporan yang ditampilkan').selectOption('r-3');
     await page.getByText('Tanpa AI', { exact: true }).first().waitFor();
@@ -401,6 +475,8 @@ async function main() {
       'Berminat (AI)',
       'Dibaca AI',
       'Analisis AI dari isi chat',
+      'Tanya AI tentang laporan ini',
+      'Dasar dari pesan pelanggan',
     ])
       assert.equal(
         await page.getByText(text).count(),
@@ -413,6 +489,55 @@ async function main() {
     );
     await page.getByLabel('Laporan yang ditampilkan').selectOption('r-1');
     await page.getByText('Dengan AI', { exact: true }).first().waitFor();
+
+    // Bukti, penilaian staf, dan tanya AI hanya ada di laporan tersimpan dengan AI.
+    await page.getByText('Dasar dari pesan pelanggan: “Cara daftar gimana kak?”').waitFor();
+    const unrated = page.getByText('Belum ada analisis yang dinilai. Tandai Benar atau Salah');
+    await unrated.waitFor();
+    await page.getByRole('button', { name: 'Benar', exact: true }).click();
+    await page.getByText('Menurut penilaian staf, 1 dari 1 analisis AI benar (100%).').waitFor();
+    await page.getByRole('button', { name: 'Salah', exact: true }).click();
+    await page.getByText('Menurut penilaian staf, 0 dari 1 analisis AI benar (0%).').waitFor();
+    await page.getByRole('button', { name: 'Salah', exact: true }).click(); // klik lagi: hapus penilaian
+    await unrated.waitFor();
+    assert.deepEqual(
+      calls.rate.map((r) => `${r.chatId}:${r.verdict}`),
+      ['c-1:RIGHT', 'c-1:WRONG', 'c-1:null'],
+    );
+
+    for (const text of [
+      'Segera',
+      'Sorotan dan masalah',
+      'Jangkauan naik',
+      'Dampak tinggi',
+      'Analisis per staf',
+      'Jangkauan paling luas.',
+      'Suara pelanggan',
+      'Pelanggan banyak menanyakan biaya dan cara daftar.',
+      'Nada pelanggan (10 chat dibaca)',
+      'Positif',
+      'Pertanyaan yang belum dijawab (1)',
+      '“Biaya daftarnya berapa?”',
+      'Untuk atasan',
+      'Putuskan apakah promo Desember dilanjutkan.',
+      'Keterbatasan data',
+    ])
+      assert.ok(await page.getByText(text).first().isVisible(), text);
+
+    assert.ok(await page.getByText('Tanya AI tentang laporan ini').isVisible());
+    assert.ok(await page.getByText('Dijawab AI').isVisible());
+    assert.equal(await page.getByRole('button', { name: 'Tanya', exact: true }).isDisabled(), true);
+    await page.getByRole('button', { name: 'Siapa yang paling perlu dikejar sekarang?' }).click();
+    await page.getByText('Kejar Budi Santoso dulu, dia siap daftar.').waitFor();
+    await page.getByLabel('Pertanyaan').fill('Berapa bonus staf bulan ini?');
+    await page.getByRole('button', { name: 'Tanya', exact: true }).click();
+    await page.getByText('Laporan tidak memuat data bonus.').waitFor();
+    await page.getByText('Data laporan tidak cukup').waitFor();
+    assert.deepEqual(
+      calls.ask.map((a) => a.id),
+      ['r-1', 'r-1'],
+    );
+    assert.equal(calls.ask[0].question, 'Siapa yang paling perlu dikejar sekarang?');
 
     // Kotak AI dikendalikan data server: klik, lalu tunggu jadi tercentang; Buat laporan menyimpannya.
     await page.getByRole('checkbox').click();
