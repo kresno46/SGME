@@ -77,7 +77,8 @@ export class DataScopeInterceptor implements NestInterceptor {
         ['/campaigns', '/integrations', '/conversations', '/tracking-links', '/reports'].some(
           (p) => path === p || path.startsWith(`${p}/`),
         ) ||
-        path === '/analytics/report'
+        path === '/analytics/report' ||
+        path.startsWith('/analytics/report/')
       )
         throw new ForbiddenException('Halaman ini hanya tersedia untuk Super Admin.');
       if (

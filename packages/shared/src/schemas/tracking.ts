@@ -93,11 +93,46 @@ export type ConversionEventInput = z.input<typeof conversionEventSchema>;
 
 // ---------------------------------------------------------------- filter analitik
 
-export const analyticsQuerySchema = z.object({
-  days: z.coerce.number().int().min(1).max(365).default(30),
-  lane: z.enum(MARKETING_LANES).optional(),
-  campaignId: z.string().uuid().optional(),
-  accountId: z.string().uuid().optional(),
-  model: z.enum(ATTRIBUTION_MODELS).default('LAST_TOUCH'),
-});
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal tidak valid');
+export const analyticsQuerySchema = z
+  .object({
+    days: z.coerce.number().int().min(1).max(365).default(30),
+    /** Bersama `to`: rentang tanggal WIB (kedua ujung ikut), menggantikan `days` */
+    from: day.optional(),
+    to: day.optional(),
+    /** Hanya prospek, akun, dan tugas milik staf ini */
+    staffId: z.string().uuid().optional(),
+    lane: z.enum(MARKETING_LANES).optional(),
+    /** Bersama `lane`: prospek tanpa akun & campaign sumber (input manual) ikut dihitung. */
+    includeUnassigned: z.enum(['true', 'false']).optional(),
+    campaignId: z.string().uuid().optional(),
+    accountId: z.string().uuid().optional(),
+    model: z.enum(ATTRIBUTION_MODELS).default('LAST_TOUCH'),
+  })
+  .refine((v) => !v.from === !v.to, { message: 'Isi tanggal awal dan akhir', path: ['to'] })
+  .refine(
+    (v) =>
+      !v.from ||
+      !v.to ||
+      (v.from <= v.to && Date.parse(v.to) - Date.parse(v.from) < 366 * 86_400_000),
+    { message: 'Rentang tanggal tidak valid atau lebih dari setahun', path: ['to'] },
+  );
 export type AnalyticsQuery = z.infer<typeof analyticsQuerySchema>;
+
+export const ANALYTICS_DRILL_METRICS = [
+  'leads',
+  'source',
+  'status',
+  'tasks',
+  'outcome',
+  'sent',
+  'replied',
+] as const;
+export const analyticsDrillQuerySchema = analyticsQuerySchema.and(
+  z.object({
+    metric: z.enum(ANALYTICS_DRILL_METRICS),
+    /** Sumber, status, atau hasil kirim yang diklik */
+    value: z.string().max(40).optional(),
+  }),
+);
+export type AnalyticsDrillQuery = z.infer<typeof analyticsDrillQuerySchema>;

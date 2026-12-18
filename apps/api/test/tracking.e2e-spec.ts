@@ -353,6 +353,205 @@ describe('Tracking konversi & analitik (integration)', () => {
     await viewer.agent.get('/api/analytics/report').expect(403);
   });
 
+  it('prospek manual (tanpa akun & campaign) ikut dihitung dengan includeUnassigned', async () => {
+    const lead = (tiktokUsername: string, data: Record<string, unknown>) =>
+      prisma.lead.create({ data: { tiktokUsername, source: 'MANUAL', ...data } });
+    await lead('dari_akun', { sourceAccountId: accountId });
+    await lead('manual', {});
+    await lead('official', { sourceCampaignId: campB.id });
+
+    const get = (qs: string) =>
+      admin.agent.get(`/api/analytics/report?days=7&lane=OUTBOUND${qs}`).expect(200);
+    expect((await get('')).body.kpis.leads).toBe(1);
+
+    const { body } = await get('&includeUnassigned=true');
+    // biaya per lead tidak ikut turun: prospek manual tidak memakai biaya campaign
+    expect(body.kpis).toMatchObject({ leads: 2, costPerLead: 600_000 });
+    expect(body.lanes).toMatchObject([{ lane: 'OUTBOUND', leads: 1 }]);
+    expect(body.leadStatus.reduce((n: number, s: { count: number }) => n + s.count, 0)).toBe(2);
+    expect(body.leadsGrowth.at(-1)).toMatchObject({ OFFICIAL: 0, OUTBOUND: 1, NONE: 1 });
+  });
+
+  it('prospek yang sudah dihapus tidak ikut dihitung', async () => {
+    const data = {
+      source: 'MANUAL' as const,
+      sourceAccountId: accountId,
+      sourceCampaignId: campA.id,
+      registeredAt: new Date(),
+    };
+    await prisma.lead.create({ data: { tiktokUsername: 'aktif', ...data } });
+    await prisma.lead.create({
+      data: { tiktokUsername: 'terhapus', ...data, deletedAt: new Date() },
+    });
+
+    const { body } = await admin.agent.get('/api/analytics/report?days=7').expect(200);
+    expect(body.kpis).toMatchObject({ leads: 1, registrationsOperator: 1, costPerLead: 600_000 });
+    expect(body.lanes.find((l: { lane: string }) => l.lane === 'OUTBOUND').leads).toBe(1);
+    expect(body.leadsGrowth.at(-1).OUTBOUND).toBe(1);
+    expect(body.campaigns.find((c: { id: string }) => c.id === campA.id).leads).toBe(1);
+    expect(body.accounts[0].leads).toBe(1);
+
+    const overview = await admin.agent.get('/api/analytics/overview').expect(200);
+    expect(overview.body.metrics.registrationsOperator.value).toBe(1);
+  });
+
+  it('tab TikTok dan Prospek: hasil kirim DM per tugas dan sumber prospek', async () => {
+    const userId = (await prisma.user.findFirstOrThrow()).id;
+    let n = 0;
+    const task = async (
+      data: Record<string, unknown>,
+      opts: { delivery?: 'SENT' | 'FAILED' | 'UNVERIFIED'; sends?: object[] } = {},
+    ) => {
+      const lead = await prisma.lead.create({
+        data: {
+          tiktokUsername: `u${++n}`,
+          source: n === 1 ? 'MANUAL' : 'IMPORT',
+          sourceAccountId: accountId,
+        },
+      });
+      const t = await prisma.outreachTask.create({
+        data: { leadId: lead.id, tiktokAccountId: accountId, ...data },
+      });
+      if (opts.delivery)
+        await prisma.browserDmDelivery.create({
+          data: {
+            taskId: t.id,
+            accountId,
+            requestedById: userId,
+            username: `u${n}`,
+            senderUsername: 'akun_b',
+            message: 'halo',
+            status: opts.delivery,
+          },
+        });
+      for (const [i, metadata] of (opts.sends ?? []).entries())
+        await prisma.leadActivity.create({
+          data: {
+            leadId: lead.id,
+            type: 'MESSAGE_SENT',
+            summary: 'kirim',
+            metadata: { taskId: t.id, ...metadata },
+            createdAt: new Date(Date.now() - (10 - i) * 1000),
+          },
+        });
+    };
+    const sent = { sentConfirmedAt: new Date(), sentCount: 1 };
+    const browser = { deliveryId: 'd', evidence: 'terlihat di chat' };
+    // sudah dibalas: cara kirimnya tetap diingat
+    await task({ ...sent, status: 'REPLIED' }, { delivery: 'SENT', sends: [browser] });
+    // kirim pertama manual, follow-up lewat browser
+    await task({ ...sent, status: 'BROWSER_SENT' }, { delivery: 'SENT', sends: [{}, browser] });
+    // hasil meragukan yang dikonfirmasi operator
+    await task(
+      { ...sent, status: 'MANUALLY_SENT' },
+      {
+        delivery: 'SENT',
+        sends: [
+          {
+            deliveryId: 'd',
+            evidence: 'Operator memeriksa chat TikTok dan mengonfirmasi terkirim.',
+          },
+        ],
+      },
+    );
+    await task({ status: 'APPROVED' }, { delivery: 'UNVERIFIED' });
+    await task({ status: 'APPROVED' }, { delivery: 'FAILED' });
+    await task({ status: 'DRAFT' });
+    await task({ status: 'CANCELLED' });
+    await task({ status: 'DRAFT', channel: 'WHATSAPP' }); // bukan DM TikTok
+
+    const { body } = await admin.agent
+      .get('/api/analytics/report?days=7&lane=OUTBOUND')
+      .expect(200);
+    expect(body.tiktok).toEqual({
+      accountsTotal: 1,
+      accountsActive: 1,
+      tasksCreated: 7,
+      sent: 3,
+      replied: 0,
+      outcomes: { browser: 1, manual: 2, pending: 1, unverified: 1, failed: 1, cancelled: 1 },
+    });
+    expect(body.leadSources).toEqual([
+      { source: 'IMPORT', count: 7 },
+      { source: 'MANUAL', count: 1 },
+    ]);
+  });
+
+  it('angka yang diklik membuka daftar dengan jumlah yang sama, termasuk dengan filter staf dan tanggal', async () => {
+    const staff = await loginAs(app, 'MARKETING_OPERATOR');
+    const users = await prisma.user.findMany({ include: { role: true } });
+    const staffId = users.find((u) => u.role.code === 'MARKETING_OPERATOR')!.id;
+    const otherId = users.find((u) => u.role.code === 'SUPER_ADMIN')!.id;
+    let n = 0;
+    const make = async (ownerId: string, createdAt: Date, status: 'DRAFT' | 'CANCELLED') => {
+      const lead = await prisma.lead.create({
+        data: {
+          tiktokUsername: `drill${++n}`,
+          source: 'IMPORT',
+          sourceAccountId: accountId,
+          ownerId,
+          createdAt,
+        },
+      });
+      await prisma.outreachTask.create({
+        data: {
+          leadId: lead.id,
+          tiktokAccountId: accountId,
+          ownerId,
+          status,
+          createdAt,
+          ...(status === 'DRAFT' ? {} : { repliedAt: createdAt }),
+        },
+      });
+    };
+    const now = new Date();
+    await make(staffId, now, 'DRAFT');
+    await make(staffId, now, 'CANCELLED');
+    await make(otherId, now, 'DRAFT');
+    await make(staffId, new Date('2026-03-10T05:00:00Z'), 'DRAFT');
+    await prisma.lead.create({
+      data: { source: 'IMPORT', ownerId: staffId, sourceAccountId: accountId, deletedAt: now },
+    });
+
+    const base = 'lane=OUTBOUND&includeUnassigned=true';
+    const check = async (filters: string) => {
+      const { body } = await admin.agent.get(`/api/analytics/report?${base}${filters}`).expect(200);
+      const total = async (query: string) => {
+        const res = await admin.agent
+          .get(`/api/analytics/report/detail?${base}${filters}&${query}`)
+          .expect(200);
+        expect(res.body.items).toHaveLength(res.body.total);
+        return res.body.total;
+      };
+      expect(await total('metric=leads')).toBe(body.kpis.leads);
+      for (const s of body.leadSources)
+        expect(await total(`metric=source&value=${s.source}`)).toBe(s.count);
+      for (const s of body.leadStatus)
+        expect(await total(`metric=status&value=${s.status}`)).toBe(s.count);
+      expect(await total('metric=tasks')).toBe(body.tiktok.tasksCreated);
+      expect(await total('metric=sent')).toBe(body.tiktok.sent);
+      expect(await total('metric=replied')).toBe(body.tiktok.replied);
+      for (const [outcome, count] of Object.entries(body.tiktok.outcomes))
+        expect(await total(`metric=outcome&value=${outcome}`)).toBe(count);
+      return body;
+    };
+
+    expect((await check('')).kpis.leads).toBe(3);
+    const mine = await check(`&staffId=${staffId}`);
+    expect(mine.kpis.leads).toBe(2);
+    expect(mine.tiktok).toMatchObject({ tasksCreated: 2, replied: 1 });
+    expect(mine.operators.every((o: { id: string }) => o.id === staffId)).toBe(true);
+    // tanggal WIB, kedua ujung ikut
+    const march = await check(`&staffId=${staffId}&from=2026-03-10&to=2026-03-10`);
+    expect(march.kpis.leads).toBe(1);
+    expect(march.leadsGrowth).toEqual([{ date: '2026-03-10', OFFICIAL: 0, OUTBOUND: 1, NONE: 0 }]);
+    expect((await check('&from=2026-03-11&to=2026-03-12')).kpis.leads).toBe(0);
+
+    await admin.agent.get('/api/analytics/report?from=2026-03-10').expect(400);
+    await admin.agent.get('/api/analytics/report/detail?metric=source&value=NGASAL').expect(400);
+    await staff.agent.get('/api/analytics/report/detail?metric=leads').expect(403);
+  });
+
   it('hanya pengelola campaign yang dapat membuat link', async () => {
     const op = await loginAs(app, 'MARKETING_OPERATOR');
     await op.agent.get(`/api/campaigns/${campA.id}/tracking-links`).expect(403);

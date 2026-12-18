@@ -1,7 +1,9 @@
 import { ownerScope, scopeUser } from '../common/data-scope';
 import { Controller, Get, Injectable, Module, Query } from '@nestjs/common';
 import {
+  analyticsDrillQuerySchema,
   analyticsQuerySchema,
+  type AnalyticsDrillQuery,
   DataSource,
   MARKETING_LANES,
   PERMISSIONS,
@@ -99,6 +101,7 @@ export class AnalyticsService {
       p.lead.count({
         where: {
           ...scope,
+          deletedAt: null,
           registeredAt: { not: null },
           registrationVerifiedAt: null,
           dataSource: NOT_SIMULATED,
@@ -163,6 +166,12 @@ export class AnalyticsController {
   @RequirePermissions(PERMISSIONS.ANALYTICS_READ)
   report(@Query(new ZodValidationPipe(analyticsQuerySchema)) q: AnalyticsQuery) {
     return this.reports.report(q);
+  }
+
+  @Get('report/detail')
+  @RequirePermissions(PERMISSIONS.ANALYTICS_READ)
+  detail(@Query(new ZodValidationPipe(analyticsDrillQuerySchema)) q: AnalyticsDrillQuery) {
+    return this.reports.detail(q);
   }
 
   @Get('overview')

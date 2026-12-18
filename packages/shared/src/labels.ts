@@ -67,13 +67,13 @@ export const TIKTOK_ACCOUNT_STATUS_LABELS: Record<TikTokAccountStatus, string> =
 export const INTEGRATION_PROVIDER_LABELS: Record<IntegrationProvider, string> = {
   TIKTOK_LOGIN_KIT: 'TikTok Login Kit',
   TIKTOK_BUSINESS_API: 'TikTok Business API',
-  MOCK: 'Mock Adapter (Simulasi)',
+  MOCK: 'Sambungan contoh (simulasi)',
 };
 
 export const INTEGRATION_STATUS_LABELS: Record<IntegrationStatus, string> = {
   NOT_CONNECTED: 'Belum terhubung',
   CONNECTED: 'Terhubung',
-  TOKEN_EXPIRED: 'Token kedaluwarsa',
+  TOKEN_EXPIRED: 'Akses kedaluwarsa',
   ERROR: 'Error',
   REVOKED: 'Dicabut',
 };
@@ -148,7 +148,7 @@ export const LEAD_SOURCE_LABELS: Record<LeadSource, string> = {
   TIKTOK_MESSAGING_ADS: 'TikTok Messaging Ads',
   INBOUND_DM: 'DM masuk',
   LIVE: 'TikTok LIVE',
-  LANDING_PAGE: 'Landing page',
+  LANDING_PAGE: 'Halaman promosi',
   REFERRAL: 'Referral',
   MANUAL: 'Input manual',
   IMPORT: 'Import file',
@@ -170,7 +170,7 @@ export const CONSENT_STATUS_LABELS: Record<ConsentStatus, string> = {
 export const CONSENT_SOURCE_LABELS: Record<ConsentSource, string> = {
   LEAD_FORM: 'Formulir lead',
   CONVERSATION: 'Percakapan',
-  LANDING_PAGE: 'Landing page',
+  LANDING_PAGE: 'Halaman promosi',
   MANUAL_ENTRY: 'Dicatat operator',
   IMPORT: 'Import file',
 };
@@ -184,7 +184,7 @@ export const LEAD_ACTIVITY_TYPE_LABELS: Record<LeadActivityType, string> = {
   MESSAGE_RECEIVED: 'Balasan diterima',
   CONSENT_CHANGE: 'Perubahan izin',
   FOLLOW_UP_SCHEDULED: 'Follow-up dijadwalkan',
-  CONVERSION: 'Konversi',
+  CONVERSION: 'Pendaftaran',
   AI_ANALYSIS: 'Analisis AI',
   IMPORT: 'Import',
   MERGE: 'Penggabungan data',
@@ -229,13 +229,13 @@ export const AI_INTERACTION_TYPE_LABELS: Record<AiInteractionType, string> = {
 };
 
 export const AI_MODE_LABELS: Record<AiMode, string> = {
-  COPILOT: 'Copilot (saran, perlu persetujuan operator)',
-  AUTO_REPLY: 'Auto-reply resmi',
+  COPILOT: 'Saran AI (perlu disetujui operator)',
+  AUTO_REPLY: 'Balas otomatis resmi',
 };
 
 export const CONVERSION_EVENT_TYPE_LABELS: Record<ConversionEventType, string> = {
-  LANDING_VISIT: 'Kunjungan landing page',
-  CTA_CLICK: 'Klik CTA / link',
+  LANDING_VISIT: 'Buka halaman promosi',
+  CTA_CLICK: 'Klik link',
   STORE_CLICK: 'Klik Play Store / App Store',
   INSTALL_VERIFIED: 'Instalasi terverifikasi',
   REGISTRATION: 'Registrasi',
@@ -245,6 +245,6 @@ export const CONVERSION_EVENT_TYPE_LABELS: Record<ConversionEventType, string> =
 };
 
 export const ATTRIBUTION_MODEL_LABELS: Record<AttributionModel, string> = {
-  FIRST_TOUCH: 'First-touch (sentuhan pertama)',
-  LAST_TOUCH: 'Last-touch (sentuhan terakhir)',
+  FIRST_TOUCH: 'Dari link pertama yang diklik',
+  LAST_TOUCH: 'Dari link terakhir yang diklik',
 };
