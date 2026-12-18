@@ -2168,6 +2168,24 @@ describe('WhatsApp (WAHA)', () => {
       expect(waha.sent).toHaveLength(3);
     });
 
+    it('blast tidak menandai pesan pelanggan terbaca, di aplikasi maupun centang biru', async () => {
+      const n = await working();
+      expect((await hook('message', inbound('U1', 'Halo, mau tanya'))).status).toBe(200);
+      const chat = await prisma.whatsappChat.findFirstOrThrow();
+      expect(chat.unreadCount).toBe(1);
+
+      const { body: b } = await create(
+        body(n.id, { recipients: [{ phone: CUSTOMER.replace(/@.*/, '') }] }),
+      ).expect(200);
+      await tick();
+
+      expect((await recipients(b.id)).map((r) => [r.status, r.chatId])).toEqual([
+        ['SENT', chat.id],
+      ]);
+      expect((await prisma.whatsappChat.findFirstOrThrow()).unreadCount).toBe(1);
+      expect(waha.seen).toEqual([]);
+    });
+
     it('jeda, lanjutkan, dan batalkan; yang belum dikirim dilewati saat dibatalkan', async () => {
       const n = await working();
       const { body: b } = await create(body(n.id)).expect(200);

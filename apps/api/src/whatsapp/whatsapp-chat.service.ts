@@ -73,6 +73,9 @@ const toMessage = (
     : null,
 });
 
+/** Bentuk clientMessageId yang dibuat WhatsappBroadcastService; ID balasan manual berupa UUID. */
+export const BROADCAST_MESSAGE_ID = /^b[cv][0-9a-f]{32}$/;
+
 @Injectable()
 export class WhatsappChatService {
   private readonly logger = new Logger('WhatsappChat');
@@ -649,6 +652,8 @@ export class WhatsappChatService {
     }
 
     const sent = await this.adopt(row.id, id, waId);
+    // Kirim terjadwal berjalan tanpa staf membuka chat: pesan pelanggan tetap belum dibaca.
+    const scheduled = BROADCAST_MESSAGE_ID.test(input.clientMessageId);
     if (media && (media.kind === 'image' || (media.kind === 'video' && keepVideo)))
       await this.keepMedia(sent.id, media.data, media.filename);
     await this.prisma.whatsappChat.update({
@@ -656,11 +661,12 @@ export class WhatsappChatService {
       data: {
         lastMessageAt: sent.sentAt,
         lastMessagePreview: previewOf(stored),
-        unreadCount: 0,
+        ...(scheduled ? {} : { unreadCount: 0 }),
       },
     });
     // Centang biru untuk chat yang baru dibalas; kegagalannya tidak memengaruhi pengiriman.
-    void this.gateway.sendSeen(chat.session.sessionName, chat.chatId).catch(() => undefined);
+    if (!scheduled)
+      void this.gateway.sendSeen(chat.session.sessionName, chat.chatId).catch(() => undefined);
     await this.audit.log({
       action: 'whatsapp.send',
       actor: user,
