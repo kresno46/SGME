@@ -18,7 +18,7 @@ Sudah punya penerima tersimpan? Langsung gunakan **Kirim DM** tanpa mengambil fo
 | -------------------- | -------------------------------------------------------------------------------------------------------- |
 | Dashboard            | Melihat ringkasan akun, followers tersimpan, jumlah DM, dan pengiriman yang perlu diperiksa.             |
 | Akun TikTok          | Menambahkan dan memperbarui akun yang Anda gunakan sebagai pengirim.                                     |
-| Outbound Workstation | Tempat bekerja: halaman **Kirim DM TikTok**, pengambilan followers, pengiriman, follow-up, dan template. |
+| Kirim DM TikTok      | Tempat bekerja: pengambilan followers, pengiriman, follow-up, dan template.                              |
 | Pengaturan           | Mengatur profil dan keamanan, termasuk password, verifikasi dua langkah, serta sesi aktif.               |
 | Disclaimer           | Membaca penjelasan pengelolaan dan penggunaan data perusahaan. Ada di bagian bawah menu.                 |
 
@@ -75,7 +75,7 @@ Nama extension masih memakai **SMGE** meskipun nama aplikasi sudah Marketing Bia
 
 ### Mengunduh dan memasang Toolkit
 
-1. Buka **Outbound Workstation ? Ambil followers ? Unduh extension**, atau **Status pengiriman ? Pasang extension / bantuan pengiriman ? Unduh SMGE Toolkit**. Keduanya mengunduh paket yang sama.
+1. Buka **Kirim DM TikTok → Ambil followers → Unduh extension**, atau **Status pengiriman → Pasang extension / bantuan pengiriman → Unduh SMGE Toolkit**. Keduanya mengunduh paket yang sama.
 2. Ekstrak ZIP. Buka `chrome://extensions` atau `edge://extensions`.
 3. Aktifkan **Developer mode / Mode pengembang**, lalu klik **Load unpacked / Muat yang belum dipaketkan**.
 4. Pilih folder hasil ekstrak yang berisi `manifest.json`.
@@ -88,7 +88,7 @@ pemasangan, minta bantuan admin.
 
 ## 5. Memilih akun pengirim
 
-1. Buka **Outbound Workstation**. Judul halaman Marketing adalah **Kirim DM TikTok**.
+1. Buka **Kirim DM TikTok**.
 2. Pilih akun pada dropdown di kanan atas, misalnya `@contoh.marketing`.
 3. Di browser yang sama, buka TikTok dan login sebagai akun pengirim tersebut.
 
@@ -188,7 +188,7 @@ Template membantu memakai ulang teks. Anda tetap bisa mengubah isi pesan pada fo
 
 ### Membuat template sendiri
 
-1. Buka **Outbound Workstation → Template**.
+1. Buka **Kirim DM TikTok → Template**.
 2. Klik **Template baru**.
 3. Isi **Nama** yang mudah dikenali, misalnya `Perkenalan singkat saya`.
 4. Pilih **Tujuan** yang sesuai, misalnya Perkenalan atau Follow-up.

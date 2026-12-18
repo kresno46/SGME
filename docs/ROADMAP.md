@@ -105,8 +105,8 @@
 ### Untuk mengaktifkan AI
 
 1. Isi `OPENAI_API_KEY` (dan `OPENAI_MODEL` sesuai model yang tersedia di akun) di `.env` server, lalu restart API.
-2. Super Admin: **AI Sales Agent → Pengaturan AI** — isi harga model dari halaman harga resmi OpenAI dan batas biaya bulanan.
-3. Admin: isi **Knowledge Base** dengan materi resmi Solid Mini lalu publikasikan.
+2. Super Admin: **Asisten AI → Pengaturan AI** — isi harga model dari halaman harga resmi OpenAI dan batas biaya bulanan.
+3. Admin: isi **Info produk** dengan materi resmi Solid Mini lalu publikasikan.
 4. Coba di tab **Asisten** sebelum dipakai operator.
 
 ### Keterbatasan Fase 3

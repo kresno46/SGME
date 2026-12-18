@@ -1,7 +1,7 @@
 # Solid Mini Growth Engine (SMGE)
 
 Platform terpusat untuk pemasaran Solid Mini melalui beberapa akun TikTok: manajemen akun, campaign,
-CRM prospek, Outbound Workstation, AI Sales Agent, inbox percakapan, dan tracking konversi.
+data prospek, kirim DM TikTok, asisten AI, inbox percakapan, dan pelacakan pendaftar.
 Platform ini memakai dua jalur:
 
 - **Jalur A — Official**: akun utama/terverifikasi, konten, LIVE, Messaging Ads, dan auto-reply resmi.
@@ -87,7 +87,7 @@ pnpm --filter @smge/api worker:dev   # opsional: worker BullMQ (retensi data har
 Isi `SOLID_MINI_REGISTRATION_URL` di `.env` agar placeholder `{{link}}` pada template pesan berisi link
 registrasi Solid Mini (UTM ditambahkan otomatis). Bila kosong, placeholder tersebut dikosongkan.
 
-**AI Sales Agent**: isi `OPENAI_API_KEY` (dan `OPENAI_MODEL`) di `.env` lalu restart API. Tanpa key, AI tampil
+**Asisten AI**: isi `OPENAI_API_KEY` (dan `OPENAI_MODEL`) di `.env` lalu restart API. Tanpa key, AI tampil
 "belum dikonfigurasi" dan fitur lain tetap berjalan. Untuk mencoba UI tanpa key, jalankan API dengan
 `AI_PROVIDER=simulated` — semua keluaran berlabel SIMULASI. Langkah aktivasi lengkap: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -122,7 +122,7 @@ pnpm build         # build produksi semua package & aplikasi
 
 Detail permission: [packages/shared/src/permissions.ts](packages/shared/src/permissions.ts).
 
-Menu CRM / Prospek dan AI Sales Agent saat ini hanya dibuka untuk Super Admin. Menu Jalur A
+Menu Prospek dan Asisten AI saat ini hanya dibuka untuk Super Admin. Menu Jalur A
 disembunyikan. Panduan kerja Marketing yang mengikuti tampilan saat ini tersedia di
 [Panduan pengguna Marketing](docs/PANDUAN-MARKETING.md).
 

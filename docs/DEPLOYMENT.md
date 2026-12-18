@@ -175,7 +175,7 @@ Karena image belum pernah dijalankan sebelumnya, periksa hal berikut pada deploy
 - [ ] `worker` berjalan (`logs worker` menampilkan "Worker berjalan")
 - [ ] Redirect HTTP→HTTPS & sertifikat valid (`curl -vI https://<domain>`)
 - [ ] Backup manual berhasil dan file `.dump` tidak kosong
-- [ ] (Bila dipakai) koneksi TikTok, AI, dan Conversion API diuji dari halaman Integrasi / AI Sales Agent
+- [ ] (Bila dipakai) koneksi TikTok, AI, dan Conversion API diuji dari halaman Integrasi / Asisten AI
 
 ## 9. Pembaruan aplikasi
 
