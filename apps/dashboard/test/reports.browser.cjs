@@ -195,6 +195,7 @@ const REPORT = {
     ai: { analyzed: 20, pending: 0, note: null },
   },
   narrative: {
+    checked: { removed: 2 },
     summary: 'Chat aktif naik. Ada pelanggan siap daftar yang belum ditindaklanjuti.',
     actions: [
       {
@@ -284,7 +285,119 @@ async function main() {
       { name: 'smge_rt', value: 'mock', url: baseURL },
       { name: 'smge_csrf', value: 'mock', url: baseURL },
     ]);
-    const calls = { create: [], settings: [], live: [], rate: [], ask: [] };
+    const ANALYTICS = {
+      range: {
+        days: 30,
+        from: '2026-11-18T00:00:00Z',
+        to: '2026-12-17T00:00:00Z',
+        model: 'LAST_TOUCH',
+      },
+      kpis: {
+        leads: 42,
+        contacted: 30,
+        replies: 9,
+        visitors: 0,
+        storeClicks: 0,
+        installsVerified: 0,
+        registrationsVerified: 0,
+        registrationsOperator: 3,
+        activationsVerified: 0,
+        conversionRate: null,
+        spend: 0,
+        spendSources: [],
+        costPerLead: null,
+        costPerRegistration: null,
+        costPerActivatedUser: null,
+        aiCostUsd: 0,
+      },
+      funnel: [],
+      lanes: [],
+      leadsGrowth: [],
+      leadStatus: [{ status: 'NEW', count: 42 }],
+      leadSources: [
+        { source: 'IMPORT', count: 30 },
+        { source: 'MANUAL', count: 12 },
+      ],
+      tiktok: {
+        accountsTotal: 4,
+        accountsActive: 3,
+        tasksCreated: 120,
+        sent: 88,
+        replied: 9,
+        outcomes: { browser: 70, manual: 18, pending: 15, unverified: 6, failed: 8, cancelled: 3 },
+      },
+      campaigns: [
+        {
+          id: 'k-1',
+          name: 'Outreach Desember',
+          lane: 'OUTBOUND',
+          status: 'ACTIVE',
+          spend: 0,
+          spendSource: 'MANUAL',
+          leads: 12,
+          visitors: 0,
+          registrations: 0,
+          activations: 0,
+          costPerLead: null,
+          costPerRegistration: null,
+          costPerActivatedUser: null,
+          conversionRate: null,
+        },
+      ],
+      accounts: [],
+      operators: [],
+    };
+    const chatRef = { chatId: 'c-9', staffName: 'Rina Kartika', openable: true };
+    const COMPLIANCE = {
+      range: { days: 30, from: '2026-11-18T00:00:00Z', to: '2026-12-17T03:00:00Z' },
+      dnc: {
+        active: [
+          { channel: 'PHONE', count: 14 },
+          { channel: 'TIKTOK_DM', count: 3 },
+        ],
+        added: 5,
+        addedByOptOut: 4,
+      },
+      blockedSends: 9,
+      unverifiedDm: { count: 6, oldestAt: '2026-12-09T03:00:00Z' },
+      consent: { leads: 42, granted: 17 },
+      afterDnc: {
+        total: 1,
+        items: [
+          {
+            ...chatRef,
+            contact: 'Wati Lestari',
+            sentAt: '2026-12-14T03:00:00Z',
+            listedAt: '2026-12-11T03:00:00Z',
+            broadcast: false,
+          },
+        ],
+      },
+      claims: {
+        total: 63,
+        items: [
+          {
+            ...chatRef,
+            chatId: 'c-10',
+            contact: 'Joko Susilo',
+            sentAt: '2026-12-15T03:00:00Z',
+            label: 'Janji profit',
+            quote:
+              'dijamin_profit_tanpa_spasi_yang_panjang_sekali_untuk_menguji_lebar_layar_ponsel_30%',
+          },
+        ],
+      },
+    };
+    const calls = {
+      create: [],
+      settings: [],
+      live: [],
+      rate: [],
+      ask: [],
+      compliance: [],
+      drill: [],
+    };
+    const STAFF_ID = '11111111-1111-4111-8111-111111111111';
     const verdicts = {};
     const accuracy = () => ({
       right: Object.values(verdicts).filter((v) => v === 'RIGHT').length,
@@ -346,6 +459,44 @@ async function main() {
         return route.fulfill({ json: { ...REPORT, id: 'live', withAi: false } });
       }
       if (path === '/reports/trend') return route.fulfill({ json: TREND });
+      if (path === '/analytics/report') {
+        assert.equal(new URL(route.request().url()).searchParams.get('includeUnassigned'), 'true');
+        return route.fulfill({ json: ANALYTICS });
+      }
+      if (path === '/reports/compliance') {
+        calls.compliance.push(Object.fromEntries(new URL(request.url()).searchParams));
+        return route.fulfill({ json: COMPLIANCE });
+      }
+      if (path.endsWith('/detail')) {
+        calls.drill.push({ path, ...Object.fromEntries(new URL(request.url()).searchParams) });
+        return route.fulfill({
+          json: {
+            total: 201,
+            items: [
+              {
+                id: 'd-1',
+                title: 'Nina Kurnia',
+                detail: 'Staf A',
+                at: '2026-12-15T03:00:00Z',
+                atLabel: 'Dihubungi',
+                href: '/whatsapp?tab=chat&chat=c-9',
+              },
+              {
+                id: 'd-2',
+                title: 'kontak_lama_tanpa_spasi_yang_panjang_sekali_untuk_menguji_dialog_di_ponsel',
+                detail: 'Staf A, chat diarsipkan',
+                at: null,
+                atLabel: '',
+                href: null,
+              },
+            ],
+          },
+        });
+      }
+      if (path === '/users/assignable')
+        return route.fulfill({ json: [{ id: STAFF_ID, name: 'Rina Kartika' }] });
+      if (path === '/tiktok-accounts') return route.fulfill({ json: { items: [] } });
+      if (path === '/campaigns') return route.fulfill({ json: { items: [] } });
       if (path === '/reports/r-1') return route.fulfill({ json: REPORT });
       if (path === '/reports/r-4') return route.fulfill({ json: REPORT_OLD });
       if (path === '/reports/r-3')
@@ -357,7 +508,7 @@ async function main() {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseURL}/reports`);
-    await page.getByRole('heading', { name: 'Laporan', level: 1 }).waitFor();
+    await page.getByRole('heading', { name: 'Reporting', level: 1 }).waitFor();
     await page.getByText('Jangkauan nomor').first().waitFor();
     for (const text of [
       '1 jam 35 menit',
@@ -390,7 +541,7 @@ async function main() {
       'Tersibuk jam 19.00–22.00 WIB',
       'Tersibuk jam 09.00–12.00 WIB',
       'Pelanggan paling sering mengirim pesan jam 19.00–22.00 WIB (80% dari pesan masuk). Staf paling banyak mengirim jam 09.00–12.00.',
-      'Prospek dingin (45)',
+      'Calon pelanggan yang lama diam (45)',
       'Pelanggan diam sejak',
     ])
       assert.ok(await page.getByText(text).first().isVisible(), text);
@@ -405,7 +556,7 @@ async function main() {
     // Tab Langsung tidak pernah memuat bagian AI, walau AI nyala di server.
     for (const text of [
       'Ringkasan dan langkah berikutnya',
-      'Corong pelanggan',
+      'Perjalanan pelanggan',
       'Pelanggan prioritas',
       'Berminat (AI)',
       'Dibaca AI',
@@ -427,9 +578,58 @@ async function main() {
       await page.getByRole('link', { name: 'Unduh CSV' }).getAttribute('href'),
       `/api/reports/live/export?from=${from}&to=${to}`,
     );
+    // Angka yang diklik membuka daftarnya, dengan filter yang sama dengan angkanya.
+    const opens = async (label, expected) => {
+      await page.getByRole('button', { name: new RegExp(`lihat daftar: ${label}$`) }).click();
+      const dialog = page.getByRole('dialog', { name: label });
+      await dialog.getByText('Ditampilkan 2 dari 201.').waitFor();
+      const call = calls.drill.at(-1);
+      for (const [key, value] of Object.entries(expected))
+        assert.equal(call[key], value, `${label}: ${key}`);
+      return dialog;
+    };
+    const closes = async (dialog) => {
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+    };
+    for (const [label, metric] of [
+      ['Nomor dihubungi', 'contacted'],
+      ['Menunggu balasan lebih dari 24 jam', 'unanswered'],
+      ['Chat aktif', 'activeChats'],
+      ['Chat baru', 'newChats'],
+      ['Membalas', 'replied'],
+      ['Tidak membalas', 'notReplied'],
+      ['Belum dikejar', 'noFollowUp'],
+      ['1 kali', 'followedOnce'],
+      ['2 kali atau lebih', 'followedMore'],
+    ]) {
+      const dialog = await opens(label, { path: '/reports/live/detail', metric, from, to });
+      assert.equal(
+        await dialog.getByRole('link', { name: /Nina Kurnia/ }).getAttribute('href'),
+        '/whatsapp?tab=chat&chat=c-9',
+      );
+      assert.equal(await dialog.getByRole('link', { name: /kontak_lama/ }).count(), 0);
+      await closes(dialog);
+    }
+
+    // Filter staf ikut ke angka, ke daftar, dan ke CSV.
+    await page.locator('#filter-staff').click();
+    await page.getByRole('option', { name: 'Rina Kartika' }).click();
+    await page.waitForTimeout(500);
+    assert.equal(calls.live.at(-1).staffId, STAFF_ID);
+    assert.match(
+      await page.getByRole('link', { name: 'Unduh CSV' }).getAttribute('href'),
+      new RegExp(`staffId=${STAFF_ID}`),
+    );
+    // Patokan mingguan adalah angka semua staf.
+    assert.equal(await page.getByText('Rata-rata 3 minggu').count(), 0);
+    await closes(await opens('Chat aktif', { metric: 'activeChats', staffId: STAFF_ID }));
+    await page.locator('#filter-staff').click();
+    await page.getByRole('option', { name: 'Semua staf' }).click();
+
     // Mengubah tanggal langsung meminta angka baru.
     const before = calls.live.length;
-    await page.locator('#live-from').fill(from.slice(0, 8) + '01');
+    await page.locator('#filter-from').fill(from.slice(0, 8) + '01');
     await page.waitForTimeout(500);
     assert.ok(calls.live.length > before, 'ganti tanggal memuat ulang');
     assert.equal(calls.live.at(-1).from, from.slice(0, 8) + '01');
@@ -437,14 +637,17 @@ async function main() {
     // Tab Tersimpan: laporan terbaru (dengan AI) terbuka, ditandai jelas.
     await page.getByRole('tab', { name: 'Tersimpan (bisa dengan AI)' }).click();
     await page.getByText('Dengan AI', { exact: true }).first().waitFor();
+    // Laporan tersimpan adalah snapshot, jadi angkanya tidak bisa diklik.
+    assert.equal(await page.getByRole('button', { name: /lihat daftar/ }).count(), 0);
     for (const text of [
       'Ringkasan dan langkah berikutnya',
       'Ditulis AI',
+      '2 kalimat dari AI tidak ditampilkan karena angkanya tidak bisa dipastikan dari data.',
       'Angka dari data chat',
       'Analisis AI dari isi chat',
       'Dibaca AI',
       'Hubungi Budi Santoso hari ini',
-      'Corong pelanggan',
+      'Perjalanan pelanggan',
       'Pelanggan prioritas',
       'Siap daftar',
       'Berminat (AI)',
@@ -470,7 +673,7 @@ async function main() {
     await page.getByText('Jangkauan nomor').first().waitFor();
     for (const text of [
       'Ringkasan dan langkah berikutnya',
-      'Corong pelanggan',
+      'Perjalanan pelanggan',
       'Pelanggan prioritas',
       'Berminat (AI)',
       'Dibaca AI',
@@ -543,7 +746,7 @@ async function main() {
     await page.getByRole('checkbox').click();
     await page.locator('input[type="checkbox"]:checked').waitFor();
     assert.deepEqual(calls.settings, [{ aiChatAnalysis: true }]);
-    await page.getByRole('button', { name: 'Buat laporan' }).click();
+    await page.getByRole('button', { name: 'Buat laporan dengan AI', exact: true }).click();
     await page.getByText('Laporan sedang disusun.').first().waitFor();
     assert.equal(calls.create.length, 1);
     const made = calls.create[0];
@@ -574,10 +777,128 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 800 });
     if (process.env.SHOT_COSTS)
       await page.screenshot({ path: process.env.SHOT_COSTS, fullPage: true });
-    await page.getByRole('link', { name: 'Kembali ke Laporan' }).click();
+    await page.getByRole('link', { name: 'Kembali ke Reporting' }).click();
+
+    // Satu menu di sidebar, empat bagian di dalamnya, masing-masing dengan isinya sendiri.
+    const menu = page.getByRole('navigation', { name: 'Navigasi utama' });
+    await menu.getByRole('link', { name: 'Reporting' }).waitFor();
+    for (const name of ['Laporan', 'Analitik'])
+      assert.equal(await menu.getByRole('link', { name, exact: true }).count(), 0, name);
+    const sections = page.getByRole('navigation', { name: 'Bagian reporting' });
+    const parts = [
+      {
+        label: 'Prospek',
+        path: 'leads',
+        drills: [
+          ['Prospek baru', { path: '/analytics/report/detail', metric: 'leads' }],
+          ['Prospek baru dari .+', { metric: 'source', value: 'IMPORT' }, true],
+          ['Prospek berstatus .+', { metric: 'status', value: 'NEW' }],
+        ],
+        has: ['Outreach Desember', 'Sumber prospek', 'Status prospek', 'Biaya per prospek'],
+        not: ['Hasil tugas DM', 'Performa akun TikTok'],
+      },
+      {
+        label: 'TikTok',
+        path: 'tiktok',
+        drills: [
+          ['Tugas DM dibuat', { path: '/analytics/report/detail', metric: 'tasks' }],
+          ['DM terkirim', { metric: 'sent', includeUnassigned: 'true' }],
+          ['Balasan dicatat', { metric: 'replied' }],
+          ['Terkirim lewat browser', { metric: 'outcome', value: 'browser' }],
+          ['Gagal', { metric: 'outcome', value: 'failed' }],
+        ],
+        has: [
+          'Hasil tugas DM',
+          'Terkirim lewat browser',
+          'Terkirim menurut operator',
+          'dari 4 akun',
+        ],
+        not: ['Outreach Desember', 'Biaya per prospek'],
+      },
+      {
+        label: 'Aturan & izin',
+        path: 'compliance',
+        drills: [
+          ['Masuk daftar periode ini', { path: '/reports/compliance/detail', metric: 'dncAdded' }],
+        ],
+        has: [
+          'Wati Lestari',
+          'Joko Susilo',
+          'Janji profit',
+          'Ditampilkan 1 yang terbaru dari 63.',
+          '4 karena pelanggan minta berhenti',
+          'Izin kontak prospek',
+        ],
+        not: ['Hasil tugas DM'],
+      },
+    ];
+    for (const part of parts) {
+      await sections.getByRole('link', { name: part.label, exact: true }).click();
+      await page.waitForURL(new RegExp(`/reports/${part.path}$`));
+      await page.getByText(part.has[0]).first().waitFor();
+      for (const text of part.has)
+        assert.ok(await page.getByText(text).first().isVisible(), `${part.label}: ${text}`);
+      for (const text of part.not)
+        assert.equal(await page.getByText(text).count(), 0, `${part.label} tidak memuat ${text}`);
+      assert.equal(
+        await sections
+          .getByRole('link', { name: part.label, exact: true })
+          .getAttribute('aria-current'),
+        'page',
+      );
+      assert.equal(
+        await menu.getByRole('link', { name: 'Reporting' }).getAttribute('aria-current'),
+        'page',
+      );
+      // Halaman campaign disembunyikan, jadi namanya tidak boleh jadi tautan mati.
+      assert.equal(await page.getByRole('link', { name: 'Outreach Desember' }).count(), 0);
+      for (const [label, expected, first] of part.drills) {
+        const button = page
+          .getByRole('button', { name: new RegExp(`lihat daftar: ${label}$`) })
+          .first();
+        await button.click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByText('Ditampilkan 2 dari 201.').waitFor();
+        const call = calls.drill.at(-1);
+        for (const [key, value] of Object.entries(expected))
+          assert.equal(call[key], value, `${part.label} ${label}: ${key}`);
+        assert.match(call.from, /^\d{4}-\d{2}-\d{2}$/, `${part.label} ${label}: from`);
+        await closes(dialog);
+      }
+      const shot = process.env.SHOT_TABS;
+      if (shot) await page.screenshot({ path: `${shot}/${part.path}.png`, fullPage: true });
+      await page.setViewportSize({ width: 375, height: 800 });
+      await page.waitForTimeout(300);
+      assert.equal(await wide(), 0, `bagian ${part.label} melebar di ponsel`);
+      if (shot) await page.screenshot({ path: `${shot}/${part.path}-mobile.png`, fullPage: true });
+      const small = page.getByRole('button', { name: /lihat daftar/ }).first();
+      const box = await small.boundingBox();
+      assert.ok(
+        box.width >= 44 && box.height >= 44,
+        `${part.label}: target sentuh ${box.width}x${box.height}`,
+      );
+      await small.click();
+      const sheet = page.getByRole('dialog');
+      await sheet.getByText('Ditampilkan 2 dari 201.').waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(
+        await sheet.evaluate((el) => el.scrollWidth - el.clientWidth),
+        0,
+        `dialog ${part.label} melebar di ponsel`,
+      );
+      if (shot) await page.screenshot({ path: `${shot}/${part.path}-dialog-mobile.png` });
+      await closes(sheet);
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
+    await page.getByRole('button', { name: '7 hari' }).click();
+    await page.waitForTimeout(300);
+    const week = calls.compliance.at(-1);
+    assert.equal((Date.parse(week.to) - Date.parse(week.from)) / 86_400_000, 6);
 
     role = 'ADMIN';
     await page.reload();
+    await page.getByText('Wati Lestari').waitFor({ state: 'detached' });
+    await page.goto(`${baseURL}/reports`);
     await page.getByText('Jangkauan nomor').first().waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('button', { name: 'Buat laporan' }).count(), 0);
     assert.deepEqual(errors, []);

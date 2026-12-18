@@ -272,7 +272,7 @@ export function CampaignsPage() {
             />
             <p className="border-t px-3 py-2 text-xs text-muted-foreground">
               * Registrasi terverifikasi dari backend Solid Mini (atribusi last-touch). Rincian di
-              halaman Analitik.
+              halaman Reporting.
             </p>
           </>
         )}

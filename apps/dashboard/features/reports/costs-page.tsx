@@ -51,7 +51,7 @@ export function ReportCostsPage() {
         description="Biaya pemakaian AI untuk menyusun laporan. Angka-angka laporan dihitung sendiri dan tidak berbiaya."
         actions={
           <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
-            <Link href="/reports">Kembali ke Laporan</Link>
+            <Link href="/reports">Kembali ke Reporting</Link>
           </Button>
         }
       />

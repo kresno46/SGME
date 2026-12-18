@@ -6,7 +6,6 @@ import {
   Bot,
   Cable,
   LayoutDashboard,
-  FileText,
   Megaphone,
   MessageCircle,
   Mail,
@@ -51,7 +50,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
     phase: 2,
   },
   {
-    title: 'CRM / Prospek',
+    title: 'Prospek',
     superAdminOnly: true,
     href: '/leads',
     icon: Users,
@@ -59,7 +58,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
     phase: 2,
   },
   {
-    title: 'Outbound Workstation',
+    title: 'Kirim DM TikTok',
     href: '/outbound',
     icon: Send,
     permission: PERMISSIONS.OUTREACH_WORK,
@@ -80,7 +79,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
     phase: 6,
   },
   {
-    title: 'AI Sales Agent',
+    title: 'Asisten AI',
     superAdminOnly: true,
     href: '/ai-sales',
     icon: Bot,
@@ -95,18 +94,11 @@ const ALL_NAV_ITEMS: NavItem[] = [
     phase: 4,
   },
   {
-    title: 'Laporan',
+    title: 'Reporting',
     href: '/reports',
-    icon: FileText,
-    permission: PERMISSIONS.ANALYTICS_READ,
-    superAdminOnly: true,
-    phase: 5,
-  },
-  {
-    title: 'Analitik',
-    href: '/analytics',
     icon: BarChart3,
     permission: PERMISSIONS.ANALYTICS_READ,
+    superAdminOnly: true,
     phase: 5,
   },
   {

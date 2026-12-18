@@ -164,7 +164,7 @@ export function DashboardOverviewPage() {
             />
           )}
           <StatCard
-            label="Tugas outbound terbuka"
+            label="Tugas kirim DM terbuka"
             icon={Send}
             loading={loading}
             value={formatNumber(m?.outreachTasks.value ?? 0)}
@@ -218,9 +218,7 @@ export function DashboardOverviewPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>
-                {HIDE_OFFICIAL_LANE ? 'Ringkasan akun outreach' : 'Jalur A vs Jalur B'}
-              </CardTitle>
+              <CardTitle>{HIDE_OFFICIAL_LANE ? 'Ringkasan akun' : 'Jalur A vs Jalur B'}</CardTitle>
               <CardDescription>Jumlah akun dan followers</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3">
@@ -268,8 +266,8 @@ export function DashboardOverviewPage() {
       )}
       {d && !HIDE_OFFICIAL_LANE && (
         <p className="mt-6 text-xs text-muted-foreground">
-          Diperbarui {formatDateTime(d.generatedAt)}. Metrik registrasi, aktivasi, dan biaya per
-          konversi akan tersedia setelah integrasi backend Solid Mini (Fase 5).
+          Diperbarui {formatDateTime(d.generatedAt)}. Angka pendaftar, pengguna aktif, dan biaya per
+          pendaftar muncul setelah Solid Mini tersambung.
         </p>
       )}
     </>

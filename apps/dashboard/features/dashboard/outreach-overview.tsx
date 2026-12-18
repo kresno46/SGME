@@ -146,7 +146,7 @@ export function OutreachOverview({
           icon={Send}
           value={number(data?.sentToday)}
           loading={loading}
-          hint="Termasuk follow-up dan konfirmasi manual."
+          hint="Termasuk pesan susulan dan yang dikonfirmasi manual."
         />
         <StatCard
           label="Perlu diperiksa"
@@ -294,7 +294,7 @@ export function OutreachOverview({
             <EmptyState
               icon={Send}
               title="Belum ada pengiriman"
-              description="Hasil akan muncul setelah pesan disiapkan melalui Outbound."
+              description="Hasil akan muncul setelah pesan disiapkan lewat menu Kirim DM TikTok."
             />
           ) : (
             data.recent.map((item) => recentItem(item))

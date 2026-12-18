@@ -9,6 +9,7 @@ import {
   type Delta,
   type Insight,
 } from '@smge/shared';
+import type { LiveDrillQuery } from '@smge/shared';
 import type { ReportMetrics, ReportOutreach, ReportReplySpeed, ReportTotals } from '@smge/types';
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Minus } from 'lucide-react';
 import { useState } from 'react';
@@ -31,6 +32,14 @@ const TONE = {
 } as const;
 
 const pct = (v: number) => Math.round(v * 100);
+
+/** Hanya diisi untuk laporan langsung; laporan tersimpan adalah snapshot, daftarnya tidak akan cocok. */
+export type DrillFn = (
+  metric: LiveDrillQuery['metric'],
+  value: number,
+  label: string,
+) => React.ReactNode;
+const plain: DrillFn = (_metric, value) => value;
 
 // ---------------------------------------------------------------- kesimpulan
 
@@ -83,7 +92,15 @@ function DeltaLine({ d, unit, against }: { d: Delta | null; unit: string; agains
   );
 }
 
-export function KpiRow({ m, baseline }: { m: ReportMetrics; baseline: Baseline | null }) {
+export function KpiRow({
+  m,
+  baseline,
+  drill = plain,
+}: {
+  m: ReportMetrics;
+  baseline: Baseline | null;
+  drill?: DrillFn;
+}) {
   const o = m.outreach;
   const cur = o ? replyRate(o.current) : null;
   const prev = o ? replyRate(o.previous) : null;
@@ -97,12 +114,17 @@ export function KpiRow({ m, baseline }: { m: ReportMetrics; baseline: Baseline |
   const medRef = baseline ? baseline.medianReplyMinutes : m.previous.medianReplyMinutes;
   const med = m.current.medianReplyMinutes;
 
-  const tiles: Array<{ label: string; value: string; line: React.ReactNode; sub: string }> = [];
+  const tiles: Array<{
+    label: string;
+    value: React.ReactNode;
+    line: React.ReactNode;
+    sub: string;
+  }> = [];
   if (o && cur) {
     tiles.push(
       {
         label: 'Nomor dihubungi',
-        value: String(o.current.contacted),
+        value: drill('contacted', o.current.contacted, 'Nomor dihubungi'),
         line: (
           <DeltaLine
             d={delta(o.current.contacted, o.previous.contacted, 'none', 0)}
@@ -130,7 +152,7 @@ export function KpiRow({ m, baseline }: { m: ReportMetrics; baseline: Baseline |
   }
   tiles.push(
     {
-      label: 'Median waktu balas staf',
+      label: 'Biasanya staf membalas dalam',
       value: med === null ? '–' : minutesText(med),
       line: (
         <DeltaLine
@@ -143,7 +165,7 @@ export function KpiRow({ m, baseline }: { m: ReportMetrics; baseline: Baseline |
     },
     {
       label: 'Menunggu balasan lebih dari 24 jam',
-      value: String(m.current.unanswered),
+      value: drill('unanswered', m.current.unanswered, 'Menunggu balasan lebih dari 24 jam'),
       line: (
         <DeltaLine
           d={delta(m.current.unanswered, m.previous.unanswered, 'down', 0)}
@@ -171,10 +193,18 @@ export function KpiRow({ m, baseline }: { m: ReportMetrics; baseline: Baseline |
   );
 }
 
-export function ActivityStrip({ m }: { m: ReportMetrics }) {
-  const items: Array<[string, number, string]> = [
-    ['Chat aktif', m.current.activeChats, `sebelumnya ${m.previous.activeChats}`],
-    ['Chat baru', m.current.newChats, `sebelumnya ${m.previous.newChats}`],
+export function ActivityStrip({ m, drill = plain }: { m: ReportMetrics; drill?: DrillFn }) {
+  const items: Array<[string, React.ReactNode, string]> = [
+    [
+      'Chat aktif',
+      drill('activeChats', m.current.activeChats, 'Chat aktif'),
+      `sebelumnya ${m.previous.activeChats}`,
+    ],
+    [
+      'Chat baru',
+      drill('newChats', m.current.newChats, 'Chat baru'),
+      `sebelumnya ${m.previous.newChats}`,
+    ],
     ['Pesan masuk', m.current.inbound, `sebelumnya ${m.previous.inbound}`],
     ['Pesan keluar', m.current.outbound, `sebelumnya ${m.previous.outbound}`],
     ['Minta berhenti dihubungi', m.optOuts.current, `sebelumnya ${m.optOuts.previous}`],
@@ -202,10 +232,11 @@ interface Seg {
   label: string;
   value: number;
   className: string;
+  metric?: LiveDrillQuery['metric'];
 }
 
 /** Satu bar terbagi: tiap bagian selebar jumlahnya, dengan legenda angka dan persen di bawahnya. */
-function SegBar({ segs, label }: { segs: Seg[]; label: string }) {
+function SegBar({ segs, label, drill = plain }: { segs: Seg[]; label: string; drill?: DrillFn }) {
   const total = segs.reduce((n, s) => n + s.value, 0);
   return (
     <div>
@@ -225,7 +256,9 @@ function SegBar({ segs, label }: { segs: Seg[]; label: string }) {
           <li key={s.label} className="flex items-center gap-1.5">
             <span aria-hidden className={cn('size-2.5 rounded-sm', s.className)} />
             <span>{s.label}</span>
-            <span className="font-medium tabular-nums">{s.value}</span>
+            <span className="font-medium tabular-nums">
+              {s.metric ? drill(s.metric, s.value, s.label) : s.value}
+            </span>
             <span className="tabular-nums text-muted-foreground">
               ({total ? pct(s.value / total) : 0}%)
             </span>
@@ -236,7 +269,15 @@ function SegBar({ segs, label }: { segs: Seg[]; label: string }) {
   );
 }
 
-export function ReachSection({ o, ai }: { o: ReportOutreach; ai: boolean }) {
+export function ReachSection({
+  o,
+  ai,
+  drill,
+}: {
+  o: ReportOutreach;
+  ai: boolean;
+  drill?: DrillFn;
+}) {
   if (o.contacted === 0) return null;
   return (
     <Section title="Jangkauan nomor">
@@ -245,15 +286,22 @@ export function ReachSection({ o, ai }: { o: ReportOutreach; ai: boolean }) {
         dulu. Hasilnya dalam 3 hari:
       </p>
       <SegBar
+        drill={drill}
         label={`${o.replied} membalas, ${o.waiting} masih menunggu, ${o.notReplied} tidak membalas`}
         segs={[
-          { label: 'Membalas', value: o.replied, className: 'bg-primary' },
+          { label: 'Membalas', value: o.replied, className: 'bg-primary', metric: 'replied' },
           {
+            metric: 'waiting',
             label: 'Masih menunggu (belum final)',
             value: o.waiting,
             className: 'bg-muted-foreground/25',
           },
-          { label: 'Tidak membalas', value: o.notReplied, className: 'bg-muted-foreground/60' },
+          {
+            label: 'Tidak membalas',
+            value: o.notReplied,
+            className: 'bg-muted-foreground/60',
+            metric: 'notReplied',
+          },
         ]}
       />
       {ai && o.analyzedReplies > 0 && (
@@ -271,11 +319,23 @@ export function ReachSection({ o, ai }: { o: ReportOutreach; ai: boolean }) {
             Dari {o.notReplied} nomor yang tidak membalas, berapa kali staf menghubungi lagi
           </h4>
           <SegBar
+            drill={drill}
             label={`${o.noFollowUp} belum dikejar, ${o.followedOnce} sekali, ${o.followedMore} dua kali atau lebih`}
             segs={[
-              { label: 'Belum dikejar', value: o.noFollowUp, className: 'bg-destructive/70' },
-              { label: '1 kali', value: o.followedOnce, className: 'bg-muted-foreground/35' },
               {
+                label: 'Belum dikejar',
+                value: o.noFollowUp,
+                className: 'bg-destructive/70',
+                metric: 'noFollowUp',
+              },
+              {
+                label: '1 kali',
+                value: o.followedOnce,
+                className: 'bg-muted-foreground/35',
+                metric: 'followedOnce',
+              },
+              {
+                metric: 'followedMore',
                 label: '2 kali atau lebih',
                 value: o.followedMore,
                 className: 'bg-muted-foreground/65',
@@ -539,7 +599,7 @@ export function StaffTable({
               <TableHead>Dihubungi</TableHead>
               <TableHead>Tingkat balas</TableHead>
               <TableHead>Dibalas ≤ 1 jam</TableHead>
-              <TableHead>Median balas</TableHead>
+              <TableHead>Waktu balas</TableHead>
               <TableHead>Belum dikejar</TableHead>
               {ai && <TableHead>Berminat (AI)</TableHead>}
               <TableHead>Menunggu &gt; 24 jam</TableHead>

@@ -2,12 +2,12 @@
 
 import { PERMISSIONS } from '@smge/shared';
 import { RequirePermission } from '@/components/guards';
-import { AnalyticsPage } from '@/features/analytics/analytics-page';
+import { CompliancePage } from '@/features/reports/compliance-page';
 
 export default function Page() {
   return (
-    <RequirePermission permission={PERMISSIONS.ANALYTICS_READ}>
-      <AnalyticsPage />
+    <RequirePermission permission={PERMISSIONS.ANALYTICS_READ} superAdminOnly>
+      <CompliancePage />
     </RequirePermission>
   );
 }

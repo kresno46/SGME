@@ -33,6 +33,9 @@ import {
 import { ApiError, downloadUrl } from '@/lib/api';
 import { HIDE_REPORT_AI } from '@/lib/feature-flags';
 import { cn } from '@/lib/utils';
+import { Drill } from './drill';
+import { lastDays, rangeError, ReportFilters, type Filters } from './filters';
+import { ReportingNav } from './reporting-nav';
 import {
   useCreateReport,
   useLiveReport,
@@ -51,6 +54,7 @@ import {
   SpeedSection,
   StaffTable,
   Summary,
+  type DrillFn,
 } from './overview';
 import { ActivitySection } from './activity';
 import { AccuracyNote, AskPanel, Rating } from './ai-quality';
@@ -79,12 +83,7 @@ function lastWeek() {
   return { from: iso(monday - 7 * DAY), to: iso(monday - DAY) };
 }
 
-/** Tujuh hari terakhir menurut WIB (hari ini ikut), sebagai 'YYYY-MM-DD'. */
-function last7Days() {
-  const today = Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: WIB }).format(new Date()));
-  const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
-  return { from: iso(today - 6 * DAY), to: iso(today) };
-}
+const LIVE_MAX_DAYS = 92;
 
 export const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Gagal. Coba lagi.');
 
@@ -94,6 +93,7 @@ function Generator({ onCreated }: { onCreated: () => void }) {
   const settings = useReportSettings();
   const save = useSaveReportSettings();
   const parsed = reportCreateSchema.safeParse(range);
+  const withAi = !HIDE_REPORT_AI && !!settings.data?.aiChatAnalysis && settings.data.aiReady;
 
   return (
     <Card className="space-y-4 p-5">
@@ -129,7 +129,7 @@ function Generator({ onCreated }: { onCreated: () => void }) {
           className="min-h-11 sm:min-h-9"
         >
           {create.isPending && <Loader2 className="animate-spin" />}
-          Buat laporan
+          {withAi ? 'Buat laporan dengan AI' : 'Buat laporan'}
         </Button>
       </form>
       {!parsed.success && (
@@ -139,8 +139,8 @@ function Generator({ onCreated }: { onCreated: () => void }) {
       )}
       {!HIDE_REPORT_AI && (
         <p className="text-xs text-muted-foreground">
-          Laporan yang dibuat di sini disimpan dan bisa memuat ringkasan AI. Tab Langsung di sebelah
-          kiri selalu tanpa AI.
+          AI hanya jalan saat tombol di atas diklik. Laporan mingguan otomatis dan tab Langsung
+          selalu tanpa AI.
         </p>
       )}
       {!HIDE_REPORT_AI && (
@@ -164,7 +164,7 @@ function Generator({ onCreated }: { onCreated: () => void }) {
               </span>
               {settings.data && !settings.data.aiReady && (
                 <span className="mt-1 block text-destructive">
-                  AI belum dikonfigurasi di server (OPENAI_API_KEY).
+                  AI belum dinyalakan di server (OPENAI_API_KEY dan REPORTS_AI_ENABLED).
                 </span>
               )}
             </span>
@@ -180,7 +180,7 @@ const stageLabel = (stage: string) => CHAT_STAGE_LABELS[stage as keyof typeof CH
 function Funnel({ funnel }: { funnel: NonNullable<ReportMetrics['funnel']> }) {
   const base = funnel.stages[0]?.reached ?? 0;
   return (
-    <Section title="Corong pelanggan" ai="Dibaca AI">
+    <Section title="Perjalanan pelanggan" ai="Dibaca AI">
       <ol className="space-y-3 text-sm">
         {funnel.stages.map((s, i) => {
           const before = funnel.stages[i - 1]?.reached;
@@ -202,7 +202,7 @@ function Funnel({ funnel }: { funnel: NonNullable<ReportMetrics['funnel']> }) {
               {s.now > 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   {s.now} masih di tahap ini
-                  {s.medianDays === null ? '' : `, median ${s.medianDays} hari`}
+                  {s.medianDays === null ? '' : `, biasanya ${s.medianDays} hari`}
                 </p>
               )}
             </li>
@@ -262,7 +262,7 @@ function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
                 >
                   {percent(c.replied, c.replied + c.notReplied)}
                   {c.replied + c.notReplied < MIN_RATE_SAMPLE && (
-                    <span className="block text-xs">sampel kecil</span>
+                    <span className="block text-xs">datanya masih sedikit</span>
                   )}
                 </TableCell>
               </TableRow>
@@ -281,7 +281,7 @@ function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
 
 function Cold({ cold, ai }: { cold: NonNullable<ReportMetrics['cold']>; ai: boolean }) {
   return (
-    <Section title={`Prospek dingin (${cold.total})`}>
+    <Section title={`Calon pelanggan yang lama diam (${cold.total})`}>
       {cold.items.length ? (
         <>
           <ul className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
@@ -314,13 +314,33 @@ function Cold({ cold, ai }: { cold: NonNullable<ReportMetrics['cold']>; ai: bool
   );
 }
 
-function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: string }) {
+function Detail({
+  report,
+  exportHref,
+  live,
+}: {
+  report: ReportDetailDto;
+  exportHref: string;
+  /** Filter laporan langsung; kosong untuk laporan tersimpan */
+  live?: Filters;
+}) {
   const m = report.metrics!;
+  const drill: DrillFn | undefined = live
+    ? (metric, value, label) => (
+        <Drill
+          path="/reports/live/detail"
+          query={{ ...live, metric }}
+          value={value}
+          label={label}
+        />
+      )
+    : undefined;
   // Bagian AI hanya untuk laporan tersimpan yang memang dibuat dengan AI.
   const ai = report.withAi && !HIDE_REPORT_AI;
   const n = report.narrative;
   const trend = useReportTrend();
-  const baseline = baselineOf(trend.data ?? [], report.periodStart);
+  // Patokan mingguan adalah angka semua staf, jadi tidak dipakai saat satu staf dipilih.
+  const baseline = live?.staffId ? null : baselineOf(trend.data ?? [], report.periodStart);
   const insights = buildInsights({
     outreach: m.outreach ?? null,
     totals: m.current,
@@ -383,9 +403,9 @@ function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: s
         />
       )}
       <Summary insights={insights} />
-      <KpiRow m={m} baseline={baseline} />
-      <ActivityStrip m={m} />
-      {m.outreach && <ReachSection o={m.outreach.current} ai={ai} />}
+      <KpiRow m={m} baseline={baseline} drill={drill} />
+      <ActivityStrip m={m} drill={drill} />
+      {m.outreach && <ReachSection o={m.outreach.current} ai={ai} drill={drill} />}
       <ActionPanel m={m} />
       <StaffTable m={m} baseline={baseline} ai={ai} />
       {m.replySpeed && <SpeedSection speed={m.replySpeed} />}
@@ -442,7 +462,7 @@ function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: s
           </Section>
         )}
         {ai && m.objections.length > 0 && (
-          <Section title="Keberatan pelanggan" ai="Dibaca AI">
+          <Section title="Alasan pelanggan ragu" ai="Dibaca AI">
             {bars(
               m.objections.map((o) => ({
                 label: CHAT_OBJECTION_LABELS[o.objection as keyof typeof CHAT_OBJECTION_LABELS],
@@ -457,57 +477,14 @@ function Detail({ report, exportHref }: { report: ReportDetailDto; exportHref: s
   );
 }
 
-function LiveRange({
-  range,
-  onChange,
-  updatedAt,
-  fetching,
-}: {
-  range: { from: string; to: string };
-  onChange: (r: { from: string; to: string }) => void;
-  updatedAt: number;
-  fetching: boolean;
-}) {
-  const parsed = reportCreateSchema.safeParse(range);
-  const today = last7Days().to;
+function LiveStatus({ updatedAt, fetching }: { updatedAt: number; fetching: boolean }) {
   return (
-    <Card className="space-y-3 p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        {(['from', 'to'] as const).map((key) => (
-          <div key={key} className="space-y-1.5">
-            <Label htmlFor={`live-${key}`}>{key === 'from' ? 'Dari' : 'Sampai'}</Label>
-            <Input
-              id={`live-${key}`}
-              type="date"
-              max={today}
-              value={range[key]}
-              onChange={(e) => onChange({ ...range, [key]: e.target.value })}
-              className="min-h-11 sm:min-h-9"
-            />
-          </div>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11 sm:min-h-9"
-          onClick={() => onChange(last7Days())}
-        >
-          7 hari terakhir
-        </Button>
-      </div>
-      {!parsed.success ? (
-        <p role="alert" className="text-sm text-destructive">
-          {parsed.error.issues[0]?.message}
-        </p>
-      ) : (
-        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          {fetching && <Loader2 className="size-3.5 animate-spin" />}
-          Angka langsung dari data chat, diperbarui otomatis tiap menit.
-          {updatedAt > 0 &&
-            ` Terakhir ${new Intl.DateTimeFormat('id-ID', { timeStyle: 'medium', timeZone: WIB }).format(updatedAt)} WIB.`}
-        </p>
-      )}
-    </Card>
+    <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground print:hidden">
+      {fetching && <Loader2 className="size-3.5 animate-spin" />}
+      Angka langsung dari data chat, diperbarui otomatis tiap menit.
+      {updatedAt > 0 &&
+        ` Terakhir ${new Intl.DateTimeFormat('id-ID', { timeStyle: 'medium', timeZone: WIB }).format(updatedAt)} WIB.`}
+    </p>
   );
 }
 
@@ -516,6 +493,7 @@ type ViewState = {
   err: unknown;
   pending: boolean;
   hidden?: boolean;
+  live?: Filters;
 };
 
 function ReportView({ v, exportHref }: { v: ViewState; exportHref: string }) {
@@ -542,7 +520,7 @@ function ReportView({ v, exportHref }: { v: ViewState; exportHref: string }) {
         {HIDE_REPORT_AI ? '' : ' Dengan AI, bisa beberapa menit.'}
       </p>
     );
-  return <Detail report={r} exportHref={exportHref} />;
+  return <Detail report={r} exportHref={exportHref} live={v.live} />;
 }
 
 /** Penanda tetap di atas laporan tersimpan: dibuat dengan AI atau tidak. */
@@ -569,10 +547,10 @@ function ModeBanner({ report }: { report: ReportDto }) {
 export function ReportsPage() {
   const reports = useReports();
   const [tab, setTab] = useState<'live' | 'saved'>('live');
-  const [range, setRange] = useState(last7Days);
+  const [filters, setFilters] = useState<Filters>(() => lastDays(7));
   const [picked, setPicked] = useState<string | null>(null);
-  const valid = reportCreateSchema.safeParse(range).success;
-  const live = useLiveReport(range, tab === 'live' && valid);
+  const valid = !rangeError(filters, LIVE_MAX_DAYS);
+  const live = useLiveReport(filters, tab === 'live' && valid);
   // Tab tersimpan membuka laporan terbaru bila belum memilih.
   const savedId = picked ?? reports.data?.[0]?.id ?? null;
   const saved = useReport(tab === 'saved' ? savedId : null);
@@ -581,7 +559,7 @@ export function ReportsPage() {
   return (
     <>
       <PageHeader
-        title="Laporan"
+        title="Reporting"
         description="Angka WhatsApp semua staf, dihitung langsung dari data chat. Laporan mingguan tersimpan otomatis tiap Senin pukul 06.00 WIB untuk grafik tren."
         actions={
           HIDE_REPORT_AI ? undefined : (
@@ -591,6 +569,7 @@ export function ReportsPage() {
           )
         }
       />
+      <ReportingNav />
       <Tabs value={tab} onValueChange={(t) => setTab(t as 'live' | 'saved')}>
         <TabsList className="print:hidden">
           <TabsTrigger value="live">Langsung (tanpa AI)</TabsTrigger>
@@ -599,17 +578,19 @@ export function ReportsPage() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="live" className="space-y-4">
-          <div className="print:hidden">
-            <LiveRange
-              range={range}
-              onChange={setRange}
-              updatedAt={live.dataUpdatedAt}
-              fetching={live.isFetching}
-            />
+          <div>
+            <ReportFilters value={filters} onChange={setFilters} maxDays={LIVE_MAX_DAYS} />
+            {valid && <LiveStatus updatedAt={live.dataUpdatedAt} fetching={live.isFetching} />}
           </div>
           <ReportView
-            v={{ r: live.data, err: live.error, pending: live.isPending, hidden: !valid }}
-            exportHref={downloadUrl('/reports/live/export', range)}
+            v={{
+              r: live.data,
+              err: live.error,
+              pending: live.isPending,
+              hidden: !valid,
+              live: filters,
+            }}
+            exportHref={downloadUrl('/reports/live/export', { ...filters })}
           />
         </TabsContent>
         <TabsContent value="saved" className="space-y-4">

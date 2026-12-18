@@ -47,6 +47,14 @@ export function NarrativeSections({ n, m }: { n: ReportNarrative; m: ReportMetri
     <>
       <Section title="Ringkasan dan langkah berikutnya" ai="Ditulis AI">
         <p className="max-w-prose text-sm leading-relaxed">{n.summary}</p>
+        {n.checked && (
+          <p className="mt-2 max-w-prose text-xs text-muted-foreground">
+            {n.checked.removed
+              ? `${n.checked.removed} kalimat dari AI tidak ditampilkan karena angkanya tidak bisa dipastikan dari data.`
+              : 'Angka di teks AI diisi sistem dari data laporan.'}{' '}
+            Kesimpulannya tetap ditulis AI dan bisa keliru.
+          </p>
+        )}
         {n.actions.length > 0 && (
           <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm">
             {n.actions.map((a, i) => (

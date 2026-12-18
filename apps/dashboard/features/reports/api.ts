@@ -1,4 +1,9 @@
-import type { ReportAskInput, ReportCreateInput, ReportVerdictInput } from '@smge/shared';
+import type {
+  ReportAskInput,
+  ReportCreateInput,
+  ReportLiveQuery,
+  ReportVerdictInput,
+} from '@smge/shared';
 import type {
   ReportAccuracyDto,
   ReportAnswerDto,
@@ -34,10 +39,10 @@ export function useReport(id: string | null) {
 }
 
 /** Laporan langsung: dihitung server saat diminta (tanpa AI), disegarkan tiap menit. */
-export function useLiveReport(range: ReportCreateInput, enabled: boolean) {
+export function useLiveReport(filters: ReportLiveQuery, enabled: boolean) {
   return useQuery({
-    queryKey: [...KEY, 'live', range.from, range.to],
-    queryFn: () => api.get<ReportDetailDto>(`/reports/live?from=${range.from}&to=${range.to}`),
+    queryKey: [...KEY, 'live', filters],
+    queryFn: () => api.get<ReportDetailDto>('/reports/live', { ...filters }),
     enabled,
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,

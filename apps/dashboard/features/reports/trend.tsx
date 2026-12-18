@@ -153,8 +153,8 @@ export function TrendSection() {
             </LineChart>
           </Chart>
           <Chart
-            title="Median waktu membalas pelanggan (menit)"
-            label="Grafik garis median menit staf membalas pelanggan per minggu"
+            title="Lama staf membalas pelanggan (menit)"
+            label="Grafik garis lama staf membalas pelanggan per minggu, dalam menit"
           >
             <LineChart data={rows}>
               <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -162,7 +162,7 @@ export function TrendSection() {
               <YAxis tick={AXIS} axisLine={false} tickLine={false} width={40} />
               <Tooltip formatter={(v) => (v === null ? '-' : `${v} menit`)} />
               <Line
-                name="Median"
+                name="Waktu balas"
                 dataKey="median"
                 stroke="var(--chart-3)"
                 strokeWidth={2}

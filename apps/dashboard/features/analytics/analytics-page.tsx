@@ -5,19 +5,25 @@ import {
   CAMPAIGN_STATUS_LABELS,
   LANE_LABELS,
   LANE_SHORT_LABELS,
+  LEAD_SOURCE_LABELS,
   LEAD_STATUS_LABELS,
   type AttributionModel,
   type CampaignStatus,
+  type LeadSource,
   type LeadStatus,
   type MarketingLane,
 } from '@smge/shared';
 import type { AnalyticsReportDto } from '@smge/types';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
+  AtSign,
   BadgeCheck,
   Bot,
   Coins,
+  ListTodo,
+  MessageSquareReply,
   MousePointerClick,
+  Send,
   ShieldQuestion,
   UserCheck,
   UserPlus,
@@ -38,7 +44,6 @@ import {
   YAxis,
 } from 'recharts';
 import { DataSourceBadge, EmptyState, PageHeader, StatCard } from '@/components/common';
-import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -62,10 +67,13 @@ import {
   TableRow,
 } from '@/components/ui/primitives';
 import { LaneBadge } from '@/features/accounts/status-badges';
+import { Drill } from '@/features/reports/drill';
+import { lastDays, rangeError, ReportFilters, type Filters } from '@/features/reports/filters';
+import { ReportingNav } from '@/features/reports/reporting-nav';
 import { formatUsd } from '@/features/ai/ai-common';
 import { formatRupiah } from '@/features/campaigns/campaigns-page';
 import { LANE_COLOR, LaneDot } from '@/features/dashboard/overview';
-import { useCampaignOptions } from '@/hooks/use-lookups';
+import { useAccountOptions, useCampaignOptions } from '@/hooks/use-lookups';
 import { api } from '@/lib/api';
 import {
   HIDE_OFFICIAL_LANE,
@@ -73,27 +81,50 @@ import {
   visibleLaneFilter,
   isVisibleLane,
 } from '@/lib/marketing-scope';
-import { formatNumber } from '@/lib/utils';
+import { cn, formatNumber } from '@/lib/utils';
 
 const ALL = '__all__';
-const RANGES = [7, 30, 90];
+const MAX_DAYS = 365;
+type Query = Record<string, string | boolean | undefined>;
+const drill = (query: Query, metric: string, value: number, label: string, name?: string) => (
+  <Drill
+    path="/analytics/report/detail"
+    query={{ ...query, metric, value: name }}
+    value={value}
+    label={label}
+  />
+);
+const SELECT = 'col-span-2 min-h-11 w-full sm:min-h-9';
 const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('id-ID')}%`);
+const DESCRIPTIONS = {
+  leads:
+    'Calon pelanggan dari masuk sampai daftar dan aktif. Pendaftar dihitung terverifikasi hanya kalau datanya dari Solid Mini.',
+  tiktok:
+    'Akun TikTok dan hasil DM ke calon pelanggan. TikTok tidak memberi data pesan dibaca, dan balasan dicatat operator.',
+};
 
-export function AnalyticsPage() {
-  const [days, setDays] = useState(30);
+/** Tab Prospek dan tab TikTok di menu Reporting: satu sumber data, bagian yang ditampilkan berbeda. */
+export function AnalyticsPage({ section }: { section: 'leads' | 'tiktok' }) {
+  const [filters, setFilters] = useState<Filters>(() => lastDays(30));
   const [lane, setLane] = useState(ALL);
   const [campaignId, setCampaignId] = useState(ALL);
+  const [accountId, setAccountId] = useState(ALL);
   const [model, setModel] = useState<AttributionModel>('LAST_TOUCH');
   const campaigns = useCampaignOptions();
+  const accounts = useAccountOptions();
+  // Dipakai untuk angka dan untuk daftar di balik angka, supaya keduanya sama.
+  const query: Query = {
+    ...filters,
+    lane: visibleLaneFilter(lane === ALL ? undefined : lane),
+    includeUnassigned: HIDE_OFFICIAL_LANE || undefined,
+    campaignId: campaignId === ALL ? undefined : campaignId,
+    accountId: section === 'tiktok' && accountId !== ALL ? accountId : undefined,
+  };
+  const valid = !rangeError(filters, MAX_DAYS);
   const q = useQuery({
-    queryKey: ['analytics', 'report', { days, lane, campaignId, model }],
-    queryFn: () =>
-      api.get<AnalyticsReportDto>('/analytics/report', {
-        days,
-        model,
-        lane: visibleLaneFilter(lane === ALL ? undefined : lane),
-        campaignId: campaignId === ALL ? undefined : campaignId,
-      }),
+    queryKey: ['analytics', 'report', query, model],
+    queryFn: () => api.get<AnalyticsReportDto>('/analytics/report', { ...query, model }),
+    enabled: valid,
     placeholderData: keepPreviousData,
   });
   const r = q.data;
@@ -102,25 +133,13 @@ export function AnalyticsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Analitik"
-        description="Efektivitas pemasaran dari kunjungan sampai registrasi & aktivasi. Hanya registrasi dari backend Solid Mini yang dihitung terverifikasi."
-      />
+      <PageHeader title="Reporting" description={DESCRIPTIONS[section]} />
+      <ReportingNav />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {RANGES.map((d) => (
-          <Button
-            key={d}
-            size="sm"
-            variant={days === d ? 'secondary' : 'ghost'}
-            onClick={() => setDays(d)}
-          >
-            {d} hari
-          </Button>
-        ))}
+      <ReportFilters value={filters} onChange={setFilters} maxDays={MAX_DAYS}>
         {!HIDE_OFFICIAL_LANE && (
           <Select value={lane} onValueChange={setLane}>
-            <SelectTrigger className="h-8 w-48" aria-label="Filter jalur">
+            <SelectTrigger className={cn(SELECT, 'sm:w-48')} aria-label="Filter jalur">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -134,7 +153,7 @@ export function AnalyticsPage() {
           </Select>
         )}
         <Select value={campaignId} onValueChange={setCampaignId}>
-          <SelectTrigger className="h-8 w-56" aria-label="Filter campaign">
+          <SelectTrigger className={cn(SELECT, 'sm:w-56')} aria-label="Filter campaign">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -146,134 +165,208 @@ export function AnalyticsPage() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={model} onValueChange={(v) => setModel(v as AttributionModel)}>
-          <SelectTrigger className="h-8 w-60" aria-label="Model atribusi">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(['LAST_TOUCH', 'FIRST_TOUCH'] as const).map((m) => (
-              <SelectItem key={m} value={m}>
-                {ATTRIBUTION_MODEL_LABELS[m]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+        {section === 'leads' && (
+          <Select value={model} onValueChange={(v) => setModel(v as AttributionModel)}>
+            <SelectTrigger
+              className={cn(SELECT, 'sm:w-60')}
+              aria-label="Pendaftar dihitung dari link mana"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(['LAST_TOUCH', 'FIRST_TOUCH'] as const).map((m) => (
+                <SelectItem key={m} value={m}>
+                  {ATTRIBUTION_MODEL_LABELS[m]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        {section === 'tiktok' && (
+          <Select value={accountId} onValueChange={setAccountId}>
+            <SelectTrigger className={cn(SELECT, 'sm:w-52')} aria-label="Filter akun TikTok">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>Semua akun TikTok</SelectItem>
+              {accounts.data?.map((a) => (
+                <SelectItem key={a.id} value={a.id}>
+                  @{a.username}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </ReportFilters>
 
       {q.isError && <EmptyState title="Gagal memuat analitik" description={q.error.message} />}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Prospek baru"
-          icon={UserPlus}
-          loading={loading}
-          value={formatNumber(k?.leads ?? 0)}
-          hint={
-            k && (
-              <span>
-                {formatNumber(k.contacted)} dihubungi · {formatNumber(k.replies)} membalas
-              </span>
-            )
-          }
-        />
-        <StatCard
-          label="Pengunjung dari link"
-          icon={MousePointerClick}
-          loading={loading}
-          value={formatNumber(k?.visitors ?? 0)}
-          hint={
-            <span className="inline-flex items-center gap-1">
-              <ShieldQuestion className="size-3" /> tidak terverifikasi
-            </span>
-          }
-        />
-        <StatCard
-          label="Registrasi terverifikasi"
-          icon={BadgeCheck}
-          loading={loading}
-          value={formatNumber(k?.registrationsVerified ?? 0)}
-          hint={
-            k && (
-              <span>
-                Konversi {pct(k.conversionRate)} · {formatNumber(k.registrationsOperator)} lain
-                dikonfirmasi operator
-              </span>
-            )
-          }
-        />
-        <StatCard
-          label="Pengguna aktif terverifikasi"
-          icon={UserCheck}
-          loading={loading}
-          value={formatNumber(k?.activationsVerified ?? 0)}
-          hint={k && <span>{formatNumber(k.installsVerified)} instalasi terverifikasi</span>}
-        />
-        <StatCard
-          label="Biaya campaign"
-          icon={Coins}
-          loading={loading}
-          value={formatRupiah(k?.spend ?? 0)}
-          hint={
-            k && (
-              <span className="flex flex-wrap gap-1">
-                {k.spendSources.map((s) => (
-                  <DataSourceBadge key={s} source={s} />
-                ))}
-                {!k.spendSources.length && 'Belum ada biaya tercatat'}
-              </span>
-            )
-          }
-        />
-        <StatCard
-          label="Biaya per lead"
-          icon={Coins}
-          loading={loading}
-          value={formatRupiah(k?.costPerLead ?? null)}
-        />
-        <StatCard
-          label="Biaya per registrasi"
-          icon={Coins}
-          loading={loading}
-          value={formatRupiah(k?.costPerRegistration ?? null)}
-          hint="Registrasi terverifikasi"
-        />
-        <StatCard
-          label="Biaya AI"
-          icon={Bot}
-          loading={loading}
-          value={formatUsd(k?.aiCostUsd ?? 0)}
-          hint={
-            <Link href="/ai-sales?tab=usage" className="text-brand-text hover:underline">
-              Rincian →
-            </Link>
-          }
-        />
-      </div>
+      {section === 'tiktok' && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Akun aktif"
+            icon={AtSign}
+            loading={loading}
+            value={formatNumber(r?.tiktok.accountsActive ?? 0)}
+            hint={r && <span>dari {formatNumber(r.tiktok.accountsTotal)} akun</span>}
+          />
+          <StatCard
+            label="Tugas DM dibuat"
+            icon={ListTodo}
+            loading={loading}
+            value={drill(query, 'tasks', r?.tiktok.tasksCreated ?? 0, 'Tugas DM dibuat')}
+          />
+          <StatCard
+            label="DM terkirim"
+            icon={Send}
+            loading={loading}
+            value={drill(query, 'sent', r?.tiktok.sent ?? 0, 'DM terkirim')}
+            hint="Pesan pertama terkirim pada periode ini"
+          />
+          <StatCard
+            label="Balasan dicatat"
+            icon={MessageSquareReply}
+            loading={loading}
+            value={drill(query, 'replied', r?.tiktok.replied ?? 0, 'Balasan dicatat')}
+            hint="Dicatat operator, bukan dari TikTok"
+          />
+        </div>
+      )}
 
-      {r && (
+      {section === 'leads' && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Prospek baru"
+            icon={UserPlus}
+            loading={loading}
+            value={drill(query, 'leads', k?.leads ?? 0, 'Prospek baru')}
+            hint={
+              k && (
+                <span>
+                  {formatNumber(k.contacted)} dihubungi · {formatNumber(k.replies)} membalas
+                </span>
+              )
+            }
+          />
+          {!filters.staffId && (
+            <>
+              <StatCard
+                label="Pengunjung dari link"
+                icon={MousePointerClick}
+                loading={loading}
+                value={formatNumber(k?.visitors ?? 0)}
+                hint={
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldQuestion className="size-3" /> tidak terverifikasi
+                  </span>
+                }
+              />
+              <StatCard
+                label="Registrasi terverifikasi"
+                icon={BadgeCheck}
+                loading={loading}
+                value={formatNumber(k?.registrationsVerified ?? 0)}
+                hint={
+                  k && (
+                    <span>
+                      {pct(k.conversionRate)} pengunjung jadi daftar ·{' '}
+                      {formatNumber(k.registrationsOperator)} lain dikonfirmasi operator
+                    </span>
+                  )
+                }
+              />
+              <StatCard
+                label="Pengguna aktif terverifikasi"
+                icon={UserCheck}
+                loading={loading}
+                value={formatNumber(k?.activationsVerified ?? 0)}
+                hint={k && <span>{formatNumber(k.installsVerified)} instalasi terverifikasi</span>}
+              />
+              <StatCard
+                label="Biaya campaign"
+                icon={Coins}
+                loading={loading}
+                value={formatRupiah(k?.spend ?? 0)}
+                hint={
+                  k && (
+                    <span className="flex flex-wrap gap-1">
+                      {k.spendSources.map((s) => (
+                        <DataSourceBadge key={s} source={s} />
+                      ))}
+                      {!k.spendSources.length && 'Belum ada biaya tercatat'}
+                    </span>
+                  )
+                }
+              />
+              <StatCard
+                label="Biaya per prospek"
+                icon={Coins}
+                loading={loading}
+                value={formatRupiah(k?.costPerLead ?? null)}
+              />
+              <StatCard
+                label="Biaya per registrasi"
+                icon={Coins}
+                loading={loading}
+                value={formatRupiah(k?.costPerRegistration ?? null)}
+                hint="Registrasi terverifikasi"
+              />
+              <StatCard
+                label="Biaya AI"
+                icon={Bot}
+                loading={loading}
+                value={formatUsd(k?.aiCostUsd ?? 0)}
+                hint={
+                  <Link href="/ai-sales?tab=usage" className="text-brand-text hover:underline">
+                    Rincian →
+                  </Link>
+                }
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {r && section === 'leads' && (
         <>
-          <div className="mt-6 grid gap-4 lg:grid-cols-2">
-            <FunnelCard report={r} />
+          {filters.staffId && (
+            <p className="mt-4 text-xs text-muted-foreground">
+              Pengunjung, registrasi terverifikasi, dan biaya tidak bisa dipisah per staf, jadi
+              disembunyikan selama filter staf aktif.
+            </p>
+          )}
+          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {!filters.staffId && <FunnelCard report={r} />}
             <GrowthCard report={r} />
+            <StatusCard report={r} query={query} />
+            <SourceCard report={r} query={query} />
           </div>
-          <div className="mt-4 grid gap-4 lg:grid-cols-3">
-            <LaneCard report={r} />
-            <StatusCard report={r} />
-          </div>
-          <CampaignTable report={r} />
-          <div className="mt-4 grid gap-4 xl:grid-cols-2">
-            <AccountTable report={r} />
-            <OperatorTable report={r} />
-          </div>
+          {!filters.staffId && (
+            <>
+              <div className="mt-4">
+                <LaneCard report={r} />
+              </div>
+              <CampaignTable report={r} />
+            </>
+          )}
           <p className="mt-4 text-xs text-muted-foreground">
             Periode{' '}
             {new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(
               new Date(r.range.from),
             )}{' '}
-            – sekarang · {ATTRIBUTION_MODEL_LABELS[r.range.model]}. Biaya = total biaya campaign
-            yang berjalan dalam periode. Data simulasi tidak dihitung.
+            –{' '}
+            {new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(new Date(r.range.to))}
+            . {ATTRIBUTION_MODEL_LABELS[r.range.model]}. Biaya = total biaya campaign yang berjalan
+            dalam periode. Data simulasi dan prospek yang dihapus tidak dihitung.
           </p>
         </>
+      )}
+      {r && section === 'tiktok' && (
+        <div className="mt-6 grid grid-cols-1 gap-4">
+          <OutcomeCard report={r} query={query} />
+          <AccountTable report={r} />
+          <OperatorTable report={r} />
+        </div>
       )}
       {loading && <Skeleton className="mt-6 h-72 w-full" />}
     </>
@@ -283,26 +376,30 @@ export function AnalyticsPage() {
 function FunnelCard({ report }: { report: AnalyticsReportDto }) {
   const data = report.funnel.map((f) => ({
     ...f,
-    short: f.label.replace('Kunjungan landing page', 'Kunjungan').replace(' terverifikasi', ''),
+    short: f.label.replace('Buka halaman promosi', 'Kunjungan').replace(' terverifikasi', ''),
   }));
   const empty = data.every((d) => d.count === 0);
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Funnel konversi</CardTitle>
+        <CardTitle>Dari kunjungan sampai daftar</CardTitle>
         <CardDescription>
-          Pengunjung unik → pengguna unik. Tiga tahap terakhir hanya dari backend Solid Mini.
+          Pengunjung unik → pengguna unik. Tiga tahap terakhir hanya dari data Solid Mini.
         </CardDescription>
       </CardHeader>
       <CardContent>
         {empty ? (
           <EmptyState
-            title="Belum ada data konversi"
-            description="Buat link tracking di halaman campaign dan hubungkan Conversion API."
+            title="Belum ada data pendaftaran"
+            description={
+              HIDE_OFFICIAL_LANE
+                ? 'Terisi setelah Solid Mini tersambung dan mengirim data pendaftaran.'
+                : 'Buat link pelacak di halaman campaign, lalu sambungkan Solid Mini.'
+            }
             className="py-10"
           />
         ) : (
-          <div className="h-64" role="img" aria-label="Grafik funnel konversi">
+          <div className="h-64" role="img" aria-label="Grafik dari kunjungan sampai daftar">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data} layout="vertical" margin={{ left: 8, right: 24 }}>
                 <CartesianGrid horizontal={false} stroke="var(--border)" />
@@ -332,7 +429,7 @@ function FunnelCard({ report }: { report: AnalyticsReportDto }) {
                         <p className="tabular-nums">{formatNumber(d.count)}</p>
                         <p className="text-muted-foreground">
                           {d.verified
-                            ? 'Terverifikasi backend Solid Mini'
+                            ? 'Terverifikasi dari data Solid Mini'
                             : 'Tidak terverifikasi (klik/kunjungan)'}
                         </p>
                       </div>
@@ -431,23 +528,23 @@ function LaneCard({ report }: { report: AnalyticsReportDto }) {
     ['Dihubungi', (l) => formatNumber(l.contacted)],
     ['Membalas', (l) => formatNumber(l.replies)],
     ['Registrasi', (l) => formatNumber(l.registrations)],
-    ['Aktivasi', (l) => formatNumber(l.activations)],
+    ['Pengguna aktif', (l) => formatNumber(l.activations)],
     ['Biaya', (l) => formatRupiah(l.spend)],
-    ['Biaya / lead', (l) => formatRupiah(l.costPerLead)],
+    ['Biaya / prospek', (l) => formatRupiah(l.costPerLead)],
     ['Biaya / registrasi', (l) => formatRupiah(l.costPerRegistration)],
   ];
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader>
-        <CardTitle>{HIDE_OFFICIAL_LANE ? 'Performa outreach' : 'Jalur A vs Jalur B'}</CardTitle>
+        <CardTitle>{HIDE_OFFICIAL_LANE ? 'Hasil kirim DM' : 'Jalur A vs Jalur B'}</CardTitle>
         <CardDescription>
-          Registrasi & aktivasi terverifikasi diatribusikan ke campaign sesuai model terpilih
+          Pendaftar dan pengguna aktif dihitung ke campaign sesuai pilihan link di atas
         </CardDescription>
       </CardHeader>
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead>Metrik</TableHead>
+            <TableHead>Angka</TableHead>
             {report.lanes
               .filter((l) => isVisibleLane(l.lane as MarketingLane))
               .map((l) => (
@@ -479,37 +576,110 @@ function LaneCard({ report }: { report: AnalyticsReportDto }) {
   );
 }
 
-function StatusCard({ report }: { report: AnalyticsReportDto }) {
-  const max = Math.max(1, ...report.leadStatus.map((s) => s.count));
+function BarCard({
+  title,
+  description,
+  empty,
+  rows,
+}: {
+  title: string;
+  description: string;
+  empty: string;
+  rows: Array<{ label: string; count: React.ReactNode; size: number }>;
+}) {
+  const max = Math.max(...rows.map((x) => x.size), 1);
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Status prospek</CardTitle>
-        <CardDescription>Kondisi saat ini</CardDescription>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
-        {!report.leadStatus.length ? (
-          <p className="text-sm text-muted-foreground">Belum ada prospek.</p>
+        {!rows.some((x) => x.size) ? (
+          <p className="text-sm text-muted-foreground">{empty}</p>
         ) : (
           <ul className="grid gap-2 text-sm">
-            {report.leadStatus.map((s) => (
-              <li key={s.status} className="grid grid-cols-[8rem_1fr_auto] items-center gap-2">
-                <span className="truncate">
-                  {LEAD_STATUS_LABELS[s.status as LeadStatus] ?? s.status}
-                </span>
+            {rows.map((x) => (
+              <li
+                key={x.label}
+                className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-2"
+              >
+                <span>{x.label}</span>
                 <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
                   <span
                     className="block h-full rounded-full bg-primary"
-                    style={{ width: `${(s.count / max) * 100}%` }}
+                    style={{ width: `${(x.size / max) * 100}%` }}
                   />
                 </span>
-                <span className="tabular-nums text-muted-foreground">{formatNumber(s.count)}</span>
+                <span className="flex min-w-11 justify-end tabular-nums text-muted-foreground sm:min-w-6">
+                  {x.count}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function StatusCard({ report, query }: { report: AnalyticsReportDto; query: Query }) {
+  return (
+    <BarCard
+      title="Status prospek"
+      description="Kondisi saat ini"
+      empty="Belum ada prospek."
+      rows={report.leadStatus.map((s) => {
+        const label = LEAD_STATUS_LABELS[s.status as LeadStatus] ?? s.status;
+        return {
+          label,
+          size: s.count,
+          count: drill(query, 'status', s.count, `Prospek berstatus ${label}`, s.status),
+        };
+      })}
+    />
+  );
+}
+
+function SourceCard({ report, query }: { report: AnalyticsReportDto; query: Query }) {
+  return (
+    <BarCard
+      title="Sumber prospek"
+      description="Prospek baru pada periode ini"
+      empty="Belum ada prospek baru pada periode ini."
+      rows={report.leadSources.map((s) => {
+        const label = LEAD_SOURCE_LABELS[s.source as LeadSource] ?? s.source;
+        return {
+          label,
+          size: s.count,
+          count: drill(query, 'source', s.count, `Prospek baru dari ${label}`, s.source),
+        };
+      })}
+    />
+  );
+}
+
+const OUTCOME_LABELS: Record<keyof AnalyticsReportDto['tiktok']['outcomes'], string> = {
+  browser: 'Terkirim lewat browser',
+  manual: 'Terkirim menurut operator',
+  pending: 'Belum dikirim',
+  unverified: 'Belum terverifikasi',
+  failed: 'Gagal',
+  cancelled: 'Batal atau ditutup',
+};
+
+function OutcomeCard({ report, query }: { report: AnalyticsReportDto; query: Query }) {
+  return (
+    <BarCard
+      title="Hasil tugas DM"
+      description="Keadaan sekarang dari tugas yang dibuat pada periode ini. Satu tugas masuk satu baris. Terkirim bukan berarti sudah dibaca."
+      empty="Belum ada tugas DM yang dibuat pada periode ini."
+      rows={(Object.keys(OUTCOME_LABELS) as Array<keyof typeof OUTCOME_LABELS>).map((key) => ({
+        label: OUTCOME_LABELS[key],
+        size: report.tiktok.outcomes[key],
+        count: drill(query, 'outcome', report.tiktok.outcomes[key], OUTCOME_LABELS[key], key),
+      }))}
+    />
   );
 }
 
@@ -529,20 +699,24 @@ function CampaignTable({ report }: { report: AnalyticsReportDto }) {
               <TableHead className="text-right">Prospek</TableHead>
               <TableHead className="text-right">Pengunjung</TableHead>
               <TableHead className="text-right">Registrasi</TableHead>
-              <TableHead className="text-right">Konversi</TableHead>
+              <TableHead className="text-right">% daftar</TableHead>
               <TableHead className="text-right">Biaya</TableHead>
-              <TableHead className="text-right">/ lead</TableHead>
+              <TableHead className="text-right">/ prospek</TableHead>
               <TableHead className="text-right">/ registrasi</TableHead>
-              <TableHead className="text-right">/ aktivasi</TableHead>
+              <TableHead className="text-right">/ pengguna aktif</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {report.campaigns.map((c) => (
               <TableRow key={c.id}>
                 <TableCell>
-                  <Link href={`/campaigns/${c.id}`} className="font-medium hover:underline">
-                    {c.name}
-                  </Link>
+                  {HIDE_OFFICIAL_LANE ? (
+                    <span className="font-medium">{c.name}</span>
+                  ) : (
+                    <Link href={`/campaigns/${c.id}`} className="font-medium hover:underline">
+                      {c.name}
+                    </Link>
+                  )}
                   <div className="mt-1 flex gap-1">
                     <LaneBadge lane={c.lane} />
                     <Badge variant="outline">
