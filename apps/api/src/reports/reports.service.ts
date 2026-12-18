@@ -12,11 +12,19 @@ import type { Prisma, Report } from '@smge/database';
 import {
   baselineOf,
   buildInsights,
+  detectProhibitedClaims,
   redactPersonalData,
+  CHAT_STAGE_LABELS,
+  CONTACT_CHANNEL_LABELS,
+  type ComplianceDrillQuery,
+  type ComplianceQuery,
+  type LiveDrillQuery,
   type ReportCreateInput,
+  type ReportLiveQuery,
   type ReportVerdictInput,
 } from '@smge/shared';
 import type {
+  ComplianceReportDto,
   ReportAccuracyDto,
   ReportAnswerDto,
   ReportTrendPoint,
@@ -24,6 +32,7 @@ import type {
   ReportCostsDto,
   ReportCostSum,
   ReportDetailDto,
+  ReportDrillDto,
   ReportDto,
   ReportMetrics,
   ReportNarrative,
@@ -34,11 +43,25 @@ import { AiService } from '../ai/ai.service';
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/decorators/auth.decorators';
 import { SettingsService } from '../common/settings.service';
-import { BUSINESS_TIMEZONE, startOfMonth, startOfToday } from '../common/utils/refs';
+import {
+  BUSINESS_TIMEZONE,
+  DRILL_LIMIT,
+  reportRange,
+  startOfMonth,
+  startOfToday,
+} from '../common/utils/refs';
 import { RequestMeta } from '../common/utils/request';
 import { env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { csvSafe, toCsv } from '../whatsapp/csv';
+import {
+  buildCatalog,
+  checkAnswer,
+  checkSalesReport,
+  scanner,
+  writeChecked,
+} from './narrative-check';
+import { BROADCAST_MESSAGE_ID } from '../whatsapp/whatsapp-chat.service';
 import {
   activeIn,
   buildMetrics,
@@ -46,11 +69,15 @@ import {
   Conversation,
   DAY_MS,
   Period,
+  reachOf,
   UNANSWERED_LOOKBACK_MS,
   REPLY_WINDOW_MS,
+  waitingSince,
 } from './report-metrics';
 
 const AI_SETTING = 'reports.ai_chat_analysis';
+const label = (stage: string) =>
+  CHAT_STAGE_LABELS[stage as keyof typeof CHAT_STAGE_LABELS] ?? stage;
 
 /** Laporan memuat hasil AI bila AI dipakai saat dibuat dan benar-benar menghasilkan sesuatu. Laporan lama: tebak dari isinya. */
 function withAi(r: Report) {
@@ -232,23 +259,23 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     return out;
   }
 
-  async exportLiveCsv(user: RequestUser, input: ReportCreateInput, meta: RequestMeta) {
+  async exportLiveCsv(user: RequestUser, input: ReportLiveQuery, meta: RequestMeta) {
     const out = this.csvOf(await this.live(input));
     await this.audit.log({
       action: 'report.exported',
       actor: user,
       entityType: 'report',
-      metadata: { live: true, from: input.from, to: input.to },
+      metadata: { live: true, from: input.from, to: input.to, staffId: input.staffId },
       meta,
     });
     return out;
   }
 
   /** Laporan langsung: dihitung saat dibuka dari data terkini, tanpa AI dan tanpa disimpan. */
-  async live(input: ReportCreateInput): Promise<ReportDetailDto> {
+  async live(input: ReportLiveQuery): Promise<ReportDetailDto> {
     const { periodStart, periodEnd } = this.period(input);
     const now = new Date();
-    const metrics = await this.compute(periodStart, periodEnd, now);
+    const metrics = await this.compute(periodStart, periodEnd, now, undefined, input.staffId);
     return {
       id: 'live',
       periodStart: periodStart.toISOString(),
@@ -262,6 +289,276 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       metrics,
       narrative: null,
     };
+  }
+
+  /** Daftar di balik satu angka pada laporan langsung. */
+  async liveDetail(q: LiveDrillQuery): Promise<ReportDrillDto> {
+    const { periodStart, periodEnd } = this.period(q);
+    const { current, since, until } = this.windows(periodStart, periodEnd, new Date());
+    const [all, dnc] = await Promise.all([
+      this.load(since, periodEnd, until),
+      this.prisma.doNotContactEntry.findMany({
+        where: { channel: 'PHONE' },
+        select: { valueNormalized: true },
+      }),
+    ]);
+    const optedOut = new Set(dnc.map((d) => d.valueNormalized));
+    const at = (c: LoadedConversation): { at: Date; atLabel: string } | null => {
+      switch (q.metric) {
+        case 'activeChats': {
+          if (!activeIn(c, current)) return null;
+          const last = c.messages
+            .filter(
+              (m) => m.status !== 'FAILED' && m.sentAt >= current.from && m.sentAt < current.to,
+            )
+            .at(-1)!;
+          return { at: last.sentAt, atLabel: 'Pesan terakhir' };
+        }
+        case 'newChats':
+          return c.firstAt >= current.from && c.firstAt < current.to
+            ? { at: c.firstAt, atLabel: 'Pesan pertama' }
+            : null;
+        case 'unanswered': {
+          const since = waitingSince(c, current.asOf, optedOut);
+          return since ? { at: since, atLabel: 'Menunggu sejak' } : null;
+        }
+        default: {
+          const r = reachOf(c, current, until);
+          if (!r) return null;
+          const times = r.bucket === 'notReplied' ? r.followUps : -1;
+          const hit =
+            q.metric === 'contacted' ||
+            q.metric === r.bucket ||
+            (q.metric === 'noFollowUp' && times === 0) ||
+            (q.metric === 'followedOnce' && times === 1) ||
+            (q.metric === 'followedMore' && times > 1);
+          return hit ? { at: r.first.sentAt, atLabel: 'Dihubungi' } : null;
+        }
+      }
+    };
+    const rows = all
+      .filter((c) => !q.staffId || c.ownerId === q.staffId)
+      .flatMap((c) => {
+        const hit = at(c);
+        return hit ? [{ ref: c.ref, ...hit }] : [];
+      })
+      .sort((a, b) => b.at.getTime() - a.at.getTime());
+    return {
+      total: rows.length,
+      items: rows.slice(0, DRILL_LIMIT).map((r) => ({
+        id: r.ref.chatId,
+        title: r.ref.contact,
+        detail: r.ref.openable ? r.ref.staffName : `${r.ref.staffName}, chat diarsipkan`,
+        at: r.at.toISOString(),
+        atLabel: r.atLabel,
+        href: r.ref.openable ? `/whatsapp?tab=chat&chat=${r.ref.chatId}` : null,
+      })),
+    };
+  }
+
+  /** Filter di balik angka tab Kepatuhan. Dipakai untuk menghitung dan untuk daftarnya. */
+  private complianceScopes(q: ComplianceQuery) {
+    const { from, to, days } = reportRange(q);
+    const owner = q.staffId ? { ownerId: q.staffId } : {};
+    const activeLead = { ...owner, deletedAt: null, dataSource: { not: 'SIMULATED' as const } };
+    return {
+      from,
+      to,
+      days,
+      dncAdded: { createdAt: { gte: from, lte: to } },
+      blocked: {
+        status: 'SKIPPED',
+        reason: { in: ['dnc', 'opt_out'] },
+        createdAt: { gte: from, lte: to },
+        broadcast: owner,
+      } satisfies Prisma.WhatsappBroadcastRecipientWhereInput,
+      unverified: {
+        status: 'UNVERIFIED',
+        task: owner,
+      } satisfies Prisma.BrowserDmDeliveryWhereInput,
+      activeLead: activeLead satisfies Prisma.LeadWhereInput,
+      granted: { consents: { some: { status: 'GRANTED' } } } satisfies Prisma.LeadWhereInput,
+    };
+  }
+
+  /** Tab Kepatuhan: dihitung saat dibuka, tanpa AI. Daftar larangan berlaku untuk semua staf, jadi tidak ikut filter staf. */
+  async compliance(q: ComplianceQuery): Promise<ComplianceReportDto> {
+    const s = this.complianceScopes(q);
+    const { from, to } = s;
+    const [conversations, entries, blockedSends, unverified, leads, granted] = await Promise.all([
+      this.load(from, to, to),
+      this.prisma.doNotContactEntry.findMany({
+        select: { channel: true, valueNormalized: true, reason: true, createdAt: true },
+      }),
+      this.prisma.whatsappBroadcastRecipient.count({ where: s.blocked }),
+      this.prisma.browserDmDelivery.aggregate({
+        where: s.unverified,
+        _count: { _all: true },
+        _min: { updatedAt: true },
+      }),
+      this.prisma.lead.count({ where: s.activeLead }),
+      this.prisma.lead.count({ where: { ...s.activeLead, ...s.granted } }),
+    ]);
+
+    const channels = new Map<string, number>();
+    const listedAt = new Map<string, Date>();
+    for (const e of entries) {
+      channels.set(e.channel, (channels.get(e.channel) ?? 0) + 1);
+      if (e.channel === 'PHONE') listedAt.set(e.valueNormalized, e.createdAt);
+    }
+    const added = entries.filter((e) => e.createdAt >= from && e.createdAt <= to);
+
+    const afterDnc: ComplianceReportDto['afterDnc']['items'] = [];
+    const claims: ComplianceReportDto['claims']['items'] = [];
+    for (const c of conversations) {
+      if (q.staffId && c.ownerId !== q.staffId) continue;
+      const listed = c.phone ? listedAt.get(c.phone) : undefined;
+      for (const m of c.messages) {
+        if (m.direction !== 'OUTBOUND' || m.status === 'FAILED') continue;
+        const sentAt = m.sentAt.toISOString();
+        if (listed && m.sentAt > listed)
+          afterDnc.push({
+            ...c.ref,
+            sentAt,
+            listedAt: listed.toISOString(),
+            broadcast: !!m.broadcast,
+          });
+        const found = detectProhibitedClaims(m.body);
+        if (found.length)
+          claims.push({
+            ...c.ref,
+            sentAt,
+            label: found.map((f) => f.label).join(', '),
+            quote: m.body.slice(0, 200),
+          });
+      }
+    }
+    const newest = <T extends { sentAt: string }>(list: T[]) => ({
+      total: list.length,
+      items: list.sort((a, b) => b.sentAt.localeCompare(a.sentAt)).slice(0, 50),
+    });
+
+    return {
+      range: { days: s.days, from: from.toISOString(), to: to.toISOString() },
+      dnc: {
+        active: [...channels]
+          .map(([channel, count]) => ({ channel, count }))
+          .sort((a, b) => b.count - a.count),
+        added: added.length,
+        addedByOptOut: added.filter((e) => e.reason?.startsWith('Meminta berhenti lewat')).length,
+      },
+      blockedSends,
+      unverifiedDm: {
+        count: unverified._count._all,
+        oldestAt: unverified._min.updatedAt?.toISOString() ?? null,
+      },
+      consent: { leads, granted },
+      afterDnc: newest(afterDnc),
+      claims: newest(claims),
+    };
+  }
+
+  /** Daftar di balik satu angka pada tab Kepatuhan. */
+  async complianceDetail(q: ComplianceDrillQuery): Promise<ReportDrillDto> {
+    const s = this.complianceScopes(q);
+    const take = DRILL_LIMIT;
+    switch (q.metric) {
+      case 'dncActive':
+      case 'dncAdded': {
+        const where = q.metric === 'dncAdded' ? s.dncAdded : {};
+        const [total, rows] = await Promise.all([
+          this.prisma.doNotContactEntry.count({ where }),
+          this.prisma.doNotContactEntry.findMany({ where, take, orderBy: { createdAt: 'desc' } }),
+        ]);
+        return {
+          total,
+          items: rows.map((e) => ({
+            id: e.id,
+            title: e.valueNormalized,
+            detail: [CONTACT_CHANNEL_LABELS[e.channel], e.reason].filter(Boolean).join(', '),
+            at: e.createdAt.toISOString(),
+            atLabel: 'Masuk daftar',
+            href: null,
+          })),
+        };
+      }
+      case 'blocked': {
+        const [total, rows] = await Promise.all([
+          this.prisma.whatsappBroadcastRecipient.count({ where: s.blocked }),
+          this.prisma.whatsappBroadcastRecipient.findMany({
+            where: s.blocked,
+            take,
+            orderBy: { createdAt: 'desc' },
+            include: { broadcast: { select: { name: true, owner: { select: { name: true } } } } },
+          }),
+        ]);
+        return {
+          total,
+          items: rows.map((r) => ({
+            id: r.id,
+            title: r.name || r.phone,
+            detail: [
+              r.broadcast.name,
+              r.broadcast.owner.name,
+              r.reason === 'opt_out' ? 'minta berhenti' : 'daftar larangan',
+            ].join(', '),
+            at: r.createdAt.toISOString(),
+            atLabel: 'Dijadwalkan',
+            href: null,
+          })),
+        };
+      }
+      case 'unverified': {
+        const [total, rows] = await Promise.all([
+          this.prisma.browserDmDelivery.count({ where: s.unverified }),
+          this.prisma.browserDmDelivery.findMany({
+            where: s.unverified,
+            take,
+            orderBy: { updatedAt: 'asc' },
+            include: { task: { select: { owner: { select: { name: true } } } } },
+          }),
+        ]);
+        return {
+          total,
+          items: rows.map((d) => ({
+            id: d.id,
+            title: `@${d.username}`,
+            detail: [`dari @${d.senderUsername}`, d.task.owner?.name].filter(Boolean).join(', '),
+            at: d.updatedAt.toISOString(),
+            atLabel: 'Belum pasti sejak',
+            href: `/outbound?account=${d.accountId}&tab=tasks&task=${d.taskId}`,
+          })),
+        };
+      }
+      case 'noConsent': {
+        const where = { ...s.activeLead, NOT: s.granted };
+        const [total, rows] = await Promise.all([
+          this.prisma.lead.count({ where }),
+          this.prisma.lead.findMany({
+            where,
+            take,
+            orderBy: { createdAt: 'desc' },
+            include: { owner: { select: { name: true } } },
+          }),
+        ]);
+        return {
+          total,
+          items: rows.map((l) => ({
+            id: l.id,
+            title:
+              l.name ||
+              (l.tiktokUsername && `@${l.tiktokUsername}`) ||
+              l.phone ||
+              l.email ||
+              'Tanpa nama',
+            detail: l.owner?.name ?? '',
+            at: l.createdAt.toISOString(),
+            atLabel: 'Masuk',
+            href: `/leads/${l.id}`,
+          })),
+        };
+      }
+    }
   }
 
   private period(input: ReportCreateInput) {
@@ -306,7 +603,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           'Menunggu',
           'Tidak membalas',
           'Membalas setelah 3 hari',
-          'Median waktu balas (menit)',
+          'Waktu balas biasanya (menit)',
           'Tanpa tindak lanjut',
           'Tindak lanjut 1 kali',
           'Tindak lanjut 2 kali atau lebih',
@@ -416,7 +713,8 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
   async create(user: RequestUser, input: ReportCreateInput, meta: RequestMeta) {
     const { periodStart, periodEnd } = this.period(input);
     const waiting = await this.prisma.report.findFirst({
-      where: { periodStart, periodEnd, status: { in: ['PENDING', 'RUNNING'] } },
+      // Laporan mingguan yang masih antre tidak memakai AI, jadi bukan pengganti laporan ini.
+      where: { periodStart, periodEnd, weeklyKey: null, status: { in: ['PENDING', 'RUNNING'] } },
     });
     if (waiting) return this.dto(waiting);
     const row = await this.prisma.report.create({
@@ -439,7 +737,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       this.settings.getJson<boolean>(AI_SETTING, false),
       this.ai.status(),
     ]);
-    return { aiChatAnalysis, aiReady: status.configured };
+    return { aiChatAnalysis, aiReady: status.configured && env().REPORTS_AI_ENABLED };
   }
 
   async updateSettings(user: RequestUser, aiChatAnalysis: boolean, meta: RequestMeta) {
@@ -496,11 +794,14 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (!report) throw new NotFoundException('Laporan tidak ditemukan.');
     if (report.status !== 'DONE' || !report.metrics)
       throw new BadRequestException('Laporan belum selesai disusun.');
-    const { facts } = await this.prepare(
+    const { facts, scan } = await this.prepare(
       report.metrics as unknown as ReportMetrics,
       report.periodStart,
     );
-    const out = await this.ai.askReport(facts, redactPersonalData(question), id);
+    const { out } = await writeChecked(
+      (wrong) => this.ai.askReport(facts, redactPersonalData(question), id, wrong),
+      (raw) => checkAnswer(raw, scan),
+    );
     return { answer: out.answer, enoughData: out.enoughData };
   }
 
@@ -603,13 +904,8 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // ------------------------------------------------------------ penyusunan
 
-  /** Semua angka satu periode, dihitung kode dari data chat. AI hanya lewat `analyze` bila diberikan. */
-  private async compute(
-    from: Date,
-    to: Date,
-    now: Date,
-    analyze?: (c: LoadedConversation[], period: Period) => Promise<ReportMetrics['ai']>,
-  ): Promise<ReportMetrics> {
+  /** Batas waktu satu periode laporan: periode, pembandingnya, dan seberapa jauh pesan perlu dibaca. */
+  private windows(from: Date, to: Date, now: Date) {
     const asOf = now < to ? now : to;
     const previousFrom = new Date(from.getTime() - (to.getTime() - from.getTime()));
     const current: Period = { from, to, asOf };
@@ -623,7 +919,21 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     );
     // Balasan yang datang sesudah periode (sampai batas 3 hari) tetap dibaca agar jangkauan nomor tidak terlalu rendah.
     const until = new Date(Math.min(now.getTime(), to.getTime() + REPLY_WINDOW_MS));
-    const conversations = await this.load(since, to, until);
+    return { current, previous, since, until };
+  }
+
+  /** Semua angka satu periode, dihitung kode dari data chat. AI hanya lewat `analyze` bila diberikan. */
+  private async compute(
+    from: Date,
+    to: Date,
+    now: Date,
+    analyze?: (c: LoadedConversation[], period: Period) => Promise<ReportMetrics['ai']>,
+    staffId?: string,
+  ): Promise<ReportMetrics> {
+    const { current, previous, since, until } = this.windows(from, to, now);
+    const loaded = await this.load(since, to, until);
+    const conversations = staffId ? loaded.filter((c) => c.ownerId === staffId) : loaded;
+    const owned = staffId ? { broadcast: { ownerId: staffId } } : {};
 
     const ai = analyze
       ? { ...(await analyze(conversations, current)), enabled: true }
@@ -637,16 +947,21 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     const within = (d: Date, p: Period) => ({ gte: p.from, lt: p.to });
     const optOutCount = (p: Period) =>
       this.prisma.doNotContactEntry.count({
-        where: { channel: 'PHONE', createdAt: within(p.from, p) },
+        where: {
+          channel: 'PHONE',
+          createdAt: within(p.from, p),
+          ...(staffId ? { addedById: staffId } : {}),
+        },
       });
     const reachOf = async (p: Period) => {
       const [checks, recipients] = await Promise.all([
         this.prisma.whatsappNumberCheck.findMany({
-          where: { checkedAt: within(p.from, p) },
+          where: { checkedAt: within(p.from, p), ...(staffId ? { ownerId: staffId } : {}) },
           select: { ownerId: true, registered: true },
         }),
         this.prisma.whatsappBroadcastRecipient.findMany({
           where: {
+            ...owned,
             createdAt: within(p.from, p),
             OR: [
               { status: 'SKIPPED', reason: { in: ['dnc', 'opt_out'] } },
@@ -673,16 +988,16 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         optOutCount(current),
         optOutCount(previous),
         this.prisma.whatsappBroadcastRecipient.count({
-          where: { status: 'SENT', sentAt: within(from, current) },
+          where: { ...owned, status: 'SENT', sentAt: within(from, current) },
         }),
         this.prisma.whatsappBroadcastRecipient.count({
-          where: { status: 'FAILED', createdAt: within(from, current) },
+          where: { ...owned, status: 'FAILED', createdAt: within(from, current) },
         }),
         reachOf(current),
         reachOf(previous),
         this.prisma.user.findMany({ select: { id: true, name: true } }),
         this.prisma.whatsappBroadcastRecipient.findMany({
-          where: { status: 'SENT', sentAt: within(from, current) },
+          where: { ...owned, status: 'SENT', sentAt: within(from, current) },
           select: {
             phone: true,
             sentAt: true,
@@ -724,8 +1039,11 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async generate(report: Report, now: Date) {
     try {
+      // AI hanya untuk laporan dari tombol "Buat laporan"; yang otomatis tiap Senin selalu tanpa AI.
       const enabled =
-        env().REPORTS_AI_ENABLED && (await this.settings.getJson<boolean>(AI_SETTING, false));
+        !report.weeklyKey &&
+        env().REPORTS_AI_ENABLED &&
+        (await this.settings.getJson<boolean>(AI_SETTING, false));
       const metrics = await this.compute(
         report.periodStart,
         report.periodEnd,
@@ -796,6 +1114,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
         select: {
           chatId: true,
           externalId: true,
+          clientMessageId: true,
           id: true,
           direction: true,
           status: true,
@@ -826,8 +1145,14 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
       // Baris yang masih tampil di aplikasi didahulukan agar tautan chatnya bisa dibuka.
       const main = [...rows].reverse().find((r) => !r.session.deletedAt) ?? rows.at(-1)!;
       const seen = new Set<string>();
-      const merged = rows
-        .flatMap((r) => byChat.get(r.id) ?? [])
+      const all = rows.flatMap((r) => byChat.get(r.id) ?? []);
+      // Dikumpulkan sebelum buang dobel: salinan hasil sinkron riwayat tidak punya clientMessageId.
+      const broadcasts = new Set(
+        all
+          .filter((m) => m.clientMessageId && BROADCAST_MESSAGE_ID.test(m.clientMessageId))
+          .map((m) => m.externalId ?? m.id),
+      );
+      const merged = all
         .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime())
         .filter((m) => {
           const key = m.externalId ?? m.id;
@@ -841,6 +1166,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
           // Nama berkas dokumen bisa memuat nama orang: cukup penandanya.
           body: m.media?.filename && m.body === m.media.filename ? '[Lampiran dokumen]' : m.body,
           sentAt: m.sentAt,
+          broadcast: broadcasts.has(m.externalId ?? m.id),
         }));
       const insight = rows
         .flatMap((r) => (r.insight ? [r.insight] : []))
@@ -937,118 +1263,102 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     return { analyzed, pending, note };
   }
 
-  /** Lapis 2: angka dan hasil analisis dikirim dengan kode (K1, Staf A), lalu dipetakan balik di sini. */
-  /** Patokan 4 minggu dan kesimpulan otomatis, supaya AI membandingkan dengan norma tim dan sejalan dengan yang tampil di halaman. */
-  private async context(m: ReportMetrics, from: Date, staffCode: Map<string, string>) {
-    const baseline = baselineOf(await this.trend(), from.toISOString());
-    const insights = buildInsights({
-      outreach: m.outreach ?? null,
-      totals: m.current,
-      previousTotals: m.previous,
-      baseline,
-      claims: m.claims.length,
-      hours: m.activity?.hours ?? null,
-    });
-    const hide = (text: string) =>
-      [...staffCode].reduce((t, [name, code]) => t.split(name).join(code), text);
-    return [
-      baseline
-        ? `RATA-RATA ${baseline.weeks} MINGGU SEBELUMNYA: tingkat balas ${baseline.replyRate === null ? 'belum cukup sampel' : `${Math.round(baseline.replyRate * 100)}%`}, median waktu balas ${baseline.medianReplyMinutes === null ? 'tidak ada' : `${baseline.medianReplyMinutes} menit`}`
-        : 'RATA-RATA MINGGU SEBELUMNYA: belum ada (kurang dari 2 laporan mingguan)',
-      'KESIMPULAN OTOMATIS (dihitung kode):',
-      ...insights.map((i) => `- ${hide(i.text)}`),
-    ];
-  }
-
+  /**
+   * Lapis 2: bahan untuk ringkasan dan tanya laporan. Angka dikirim sebagai katalog ber-ID, pelanggan dan staf sebagai
+   * kode (K1, Staf A). `scan` mengisi ID di jawaban AI, `back` memetakan kode balik ke nama.
+   */
   private async prepare(m: ReportMetrics, from: Date) {
     const letters = (i: number) =>
       (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') +
       String.fromCharCode(65 + (i % 26));
-    const staffNames = [...new Set(m.staff.map((s) => s.name))];
+    const staffNames = [
+      ...new Set(
+        [...m.staff, ...(m.outreach?.staff ?? []), ...(m.replySpeed?.staff ?? [])].map(
+          (s) => s.name,
+        ),
+      ),
+    ];
     const staffCode = new Map(staffNames.map((n, i) => [n, `Staf ${letters(i)}`]));
     const customers = new Map<string, ReportChatRef>();
     const codeByChat = new Map<string, string>();
-    const customer = ({ chatId, contact, staffName, openable }: ReportChatRef) => {
+    const codeOf = ({ chatId, contact, staffName, openable }: ReportChatRef) => {
       let code = codeByChat.get(chatId);
       if (!code) {
         code = `K${codeByChat.size + 1}`;
         codeByChat.set(chatId, code);
         customers.set(code, { chatId, contact, staffName, openable });
       }
-      return `${code} (${staffCode.get(staffName) ?? 'Staf ?'})`;
+      return code;
     };
+    const customer = (ref: ReportChatRef) =>
+      `${codeOf(ref)} (${staffCode.get(ref.staffName) ?? 'Staf ?'})`;
     const hours = (since: string) =>
       Math.round((Date.now() - new Date(since).getTime()) / 3600_000);
-    const claimsByStaff = new Map<string, number>();
-    for (const c of m.claims)
-      claimsByStaff.set(c.staffName, (claimsByStaff.get(c.staffName) ?? 0) + 1);
 
-    const context = await this.context(m, from, staffCode);
-    const facts = [
-      ...context,
-      `ANGKA PERIODE INI: ${JSON.stringify(m.current)}`,
-      `ANGKA PERIODE SEBELUMNYA: ${JSON.stringify(m.previous)}`,
-      `PERMINTAAN BERHENTI (ini/sebelumnya): ${m.optOuts.current}/${m.optOuts.previous}`,
-      `KIRIM TERJADWAL: ${m.broadcast.sent} terkirim, ${m.broadcast.failed} gagal`,
-      ...(m.outreach
-        ? [
-            `JANGKAUAN NOMOR (balasan dihitung dalam 3 hari; waiting = batasnya belum lewat) ini/sebelumnya: ${JSON.stringify(m.outreach.current)} / ${JSON.stringify(m.outreach.previous)}`,
-            ...m.outreach.staff.map(
-              ({ userId: _, name, ...t }) =>
-                `JANGKAUAN ${staffCode.get(name) ?? 'Staf ?'}: ${JSON.stringify(t)}`,
-            ),
-          ]
-        : []),
-      ...(m.replySpeed
-        ? [
-            `SEBARAN WAKTU BALAS (jumlah balasan: sampai 5 menit / 5-60 menit / 1-24 jam / lebih dari 24 jam): ${JSON.stringify(m.replySpeed.total)}`,
-            ...m.replySpeed.staff.map(
-              ({ userId: _, name, ...t }) =>
-                `SEBARAN ${staffCode.get(name) ?? 'Staf ?'}: ${JSON.stringify(t)}`,
-            ),
-          ]
-        : []),
-      'PER STAF:',
-      ...m.staff.map(({ userId: _, name, ...t }) => `${staffCode.get(name)}: ${JSON.stringify(t)}`),
-      `TAHAP PELANGGAN: ${JSON.stringify(m.stages)}`,
-      `CORONG (pernah sampai tiap tahap): ${JSON.stringify(m.funnel)}`,
-      `KEBERATAN: ${JSON.stringify(m.objections)}`,
-      `NADA PELANGGAN (hanya chat yang sudah dibaca ulang): ${JSON.stringify(m.sentiment ?? [])}`,
+    const spoken = [
       'PERTANYAAN PELANGGAN YANG BELUM DIJAWAB:',
       ...(m.openQuestions ?? []).map((q) => `${customer(q)}: ${redactPersonalData(q.question)}`),
-      `CHAT DIBACA AI: ${m.ai.analyzed}; BELUM DIBACA: ${m.ai.pending}`,
       'PELANGGAN PRIORITAS:',
       ...m.hot.map(
         (h) =>
-          `${customer(h)}: ${h.stage}, minat ${h.interest}. ${redactPersonalData(h.summary)} Saran: ${redactPersonalData(h.nextAction)}`,
+          `${customer(h)}: ${label(h.stage)}, minat ${h.interest}. ${redactPersonalData(h.summary)} Saran: ${redactPersonalData(h.nextAction)}`,
       ),
-      'BELUM DIBALAS:',
-      ...m.unanswered.map((u) => `${customer(u)}: menunggu ${hours(u.waitingSince)} jam`),
-      `PROSPEK DINGIN (tidak ada pesan 7 hari atau lebih): ${m.cold?.total ?? 0}`,
+    ];
+    const perCustomer: Array<[string, string]> = [
+      ...m.unanswered.map((u): [string, string] => [
+        `${codeOf(u)}.menunggu`,
+        `menunggu balasan staf ${hours(u.waitingSince)} jam`,
+      ]),
       ...(m.cold?.items ?? [])
         .slice(0, 10)
-        .map(
-          (x) =>
-            `${customer(x)}: ${x.stage ?? 'tahap belum diketahui'}, diam ${hours(x.lastAt)} jam`,
-        ),
-      'PESAN STAF BERISI KLAIM TERLARANG (misalnya menjanjikan profit):',
-      ...[...claimsByStaff].map(([name, n]) => `${staffCode.get(name)}: ${n} pesan`),
-    ].join('\n');
+        .map((x): [string, string] => [
+          `${codeOf(x)}.diam`,
+          `tidak ada pesan ${hours(x.lastAt)} jam`,
+        ]),
+    ];
+    const baseline = baselineOf(await this.trend(), from.toISOString());
+    const { catalog, listing } = buildCatalog({
+      metrics: m,
+      staffCode,
+      baseline,
+      // Kesimpulan otomatis yang sama dengan yang tampil di halaman, supaya AI sejalan dengannya.
+      insights: buildInsights({
+        outreach: m.outreach ?? null,
+        totals: m.current,
+        previousTotals: m.previous,
+        baseline,
+        claims: m.claims.length,
+        hours: m.activity?.hours ?? null,
+      }),
+      customers: perCustomer,
+    });
+    const owners = [...customers].map(
+      ([code, ref]) => `${code} ditangani ${staffCode.get(ref.staffName) ?? 'Staf ?'}`,
+    );
+    const facts = [listing, ...spoken, ...owners].join('\n');
 
     const nameOfStaff = new Map([...staffCode].map(([name, code]) => [code, name]));
     const back = (text: string) =>
       text
         .replace(/\bStaf [A-Z]{1,2}\b/g, (code) => nameOfStaff.get(code) ?? code)
         .replace(/\bK\d{1,3}\b/g, (code) => customers.get(code)?.contact ?? code);
-    return { facts, back, customers };
+    return { facts, scan: scanner(catalog, spoken.join('\n')), back, customers };
   }
 
   private async narrate(reportId: string, m: ReportMetrics, from: Date): Promise<ReportNarrative> {
-    const { facts, back, customers } = await this.prepare(m, from);
-    const out = await this.ai.writeSalesReport(facts, reportId);
+    const { facts, scan, back, customers } = await this.prepare(m, from);
+    const { out, removed } = await writeChecked(
+      (wrong) => this.ai.writeSalesReport(facts, reportId, wrong),
+      (raw) => checkSalesReport(raw, scan),
+    );
+    if (removed)
+      this.logger.warn(
+        `Laporan ${reportId}: ${removed} kalimat AI dibuang, angkanya tidak bisa dipastikan`,
+      );
     const text = (t: string) => back(t.trim());
     const filled = <T>(list: T[], max: number) => list.slice(0, max);
     return {
+      checked: { removed },
       summary: back(out.summary),
       highlights: filled(out.highlights, 4).map((h) => ({
         title: text(h.title),

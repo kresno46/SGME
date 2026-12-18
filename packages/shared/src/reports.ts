@@ -93,3 +93,59 @@ export function redactPersonalData(text: string): string {
     )
     .replace(/\+?\d(?:[\s-]?\d){7,}/g, '[nomor]');
 }
+
+const staffId = z.string().uuid().optional();
+
+/** Laporan langsung: rentang tanggal, boleh dipersempit ke satu staf. */
+export const reportLiveQuerySchema = reportCreateSchema.and(z.object({ staffId }));
+export type ReportLiveQuery = z.infer<typeof reportLiveQuerySchema>;
+
+export const LIVE_DRILL_METRICS = [
+  'activeChats',
+  'newChats',
+  'unanswered',
+  'contacted',
+  'replied',
+  'waiting',
+  'notReplied',
+  'noFollowUp',
+  'followedOnce',
+  'followedMore',
+] as const;
+export const liveDrillQuerySchema = reportLiveQuerySchema.and(
+  z.object({ metric: z.enum(LIVE_DRILL_METRICS) }),
+);
+export type LiveDrillQuery = z.infer<typeof liveDrillQuerySchema>;
+
+export const complianceQuerySchema = z
+  .object({
+    days: z.coerce.number().int().min(1).max(92).default(30),
+    /** Bersama `to`: rentang tanggal WIB, menggantikan `days` */
+    from: day.optional(),
+    to: day.optional(),
+    staffId,
+  })
+  .refine((v) => !v.from === !v.to, { message: 'Isi tanggal awal dan akhir', path: ['to'] })
+  .refine(
+    (v) =>
+      !v.from ||
+      !v.to ||
+      (v.from <= v.to && (Date.parse(v.to) - Date.parse(v.from)) / 86_400_000 < REPORT_MAX_DAYS),
+    {
+      message: `Rentang tanggal tidak valid atau lebih dari ${REPORT_MAX_DAYS} hari`,
+      path: ['to'],
+    },
+  );
+
+export const COMPLIANCE_DRILL_METRICS = [
+  'dncActive',
+  'dncAdded',
+  'blocked',
+  'unverified',
+  'noConsent',
+] as const;
+export const complianceDrillQuerySchema = complianceQuerySchema.and(
+  z.object({ metric: z.enum(COMPLIANCE_DRILL_METRICS) }),
+);
+export type ComplianceDrillQuery = z.infer<typeof complianceDrillQuerySchema>;
+export type ComplianceQuery = z.infer<typeof complianceQuerySchema>;

@@ -210,12 +210,12 @@ export function buildInsights(i: InsightInput): Insight[] {
   if (med !== null && medRef !== null && Math.abs(med - medRef) >= 5 && med / medRef >= 1.25)
     out.push({
       tone: 'warn',
-      text: `Median waktu balas ${minutesText(med)}, lebih lambat dari ${label} (${minutesText(medRef)}).`,
+      text: `Staf biasanya membalas dalam ${minutesText(med)}, lebih lambat dari ${label} (${minutesText(medRef)}).`,
     });
   else if (med !== null && medRef !== null && medRef - med >= 5 && med / medRef <= 0.8)
     out.push({
       tone: 'good',
-      text: `Median waktu balas ${minutesText(med)}, lebih cepat dari ${label} (${minutesText(medRef)}).`,
+      text: `Staf biasanya membalas dalam ${minutesText(med)}, lebih cepat dari ${label} (${minutesText(medRef)}).`,
     });
 
   if (i.claims > 0)

@@ -13,13 +13,21 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
+  complianceDrillQuerySchema,
+  complianceQuerySchema,
+  liveDrillQuerySchema,
   PERMISSIONS,
   reportAskSchema,
   reportCreateSchema,
+  reportLiveQuerySchema,
   reportSettingsSchema,
   reportVerdictSchema,
+  type ComplianceDrillQuery,
+  type ComplianceQuery,
+  type LiveDrillQuery,
   type ReportAskInput,
   type ReportCreateInput,
+  type ReportLiveQuery,
   type ReportSettingsInput,
   type ReportVerdictInput,
 } from '@smge/shared';
@@ -84,15 +92,32 @@ export class ReportsController {
     return this.reports.trend();
   }
 
+  @Get('compliance')
+  compliance(@Query(new ZodValidationPipe(complianceQuerySchema)) query: ComplianceQuery) {
+    return this.reports.compliance(query);
+  }
+
+  @Get('compliance/detail')
+  complianceDetail(
+    @Query(new ZodValidationPipe(complianceDrillQuerySchema)) query: ComplianceDrillQuery,
+  ) {
+    return this.reports.complianceDetail(query);
+  }
+
   @Get('live')
-  live(@Query(new ZodValidationPipe(reportCreateSchema)) query: ReportCreateInput) {
+  live(@Query(new ZodValidationPipe(reportLiveQuerySchema)) query: ReportLiveQuery) {
     return this.reports.live(query);
+  }
+
+  @Get('live/detail')
+  liveDetail(@Query(new ZodValidationPipe(liveDrillQuerySchema)) query: LiveDrillQuery) {
+    return this.reports.liveDetail(query);
   }
 
   @Get('live/export')
   async exportLive(
     @CurrentUser() user: RequestUser,
-    @Query(new ZodValidationPipe(reportCreateSchema)) query: ReportCreateInput,
+    @Query(new ZodValidationPipe(reportLiveQuerySchema)) query: ReportLiveQuery,
     @Req() req: AuthedRequest,
     @Res() res: Response,
   ) {

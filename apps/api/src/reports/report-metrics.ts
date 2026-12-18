@@ -36,6 +36,8 @@ export interface ReportMessage {
   status: string;
   body: string;
   sentAt: Date;
+  /** Kirim terjadwal: tetap pesan keluar, tetapi bukan balasan staf atas pesan pelanggan */
+  broadcast?: boolean;
 }
 
 export interface ReportInsight {
@@ -81,7 +83,7 @@ export function waitingSince(c: Conversation, asOf: Date, optedOut: Set<string>)
   if (c.phone && optedOut.has(c.phone)) return null;
   if (c.insight?.stage === 'MENOLAK' || c.insight?.stage === 'BUKAN_PROSPEK') return null;
   let last: ReportMessage | undefined;
-  for (const m of c.messages) if (m.sentAt < asOf && delivered(m)) last = m;
+  for (const m of c.messages) if (m.sentAt < asOf && delivered(m) && !m.broadcast) last = m;
   if (!last || last.direction !== 'INBOUND' || isExplicitOptOut(last.body)) return null;
   const waited = asOf.getTime() - last.sentAt.getTime();
   return waited > WAITING_MS && waited <= UNANSWERED_LOOKBACK_MS ? last.sentAt : null;
@@ -101,7 +103,7 @@ function replyMinutes(c: Conversation, p: Period): number[] {
   for (const m of c.messages) {
     if (!delivered(m)) continue;
     if (m.direction === 'INBOUND') pending ??= m.sentAt;
-    else if (pending) {
+    else if (pending && !m.broadcast) {
       if (inWindow(pending, p)) out.push((m.sentAt.getTime() - pending.getTime()) / 60_000);
       pending = null;
     }
@@ -207,11 +209,17 @@ function coldLeads(
     if (stage === 'BARU' || stage === 'MENOLAK' || stage === 'BUKAN_PROSPEK') return [];
     if (c.phone && optedOut.has(c.phone)) return [];
     let last: ReportMessage | undefined;
-    for (const m of c.messages) if (m.sentAt < asOf && delivered(m)) last = m;
-    if (!last || (last.direction === 'INBOUND' && isExplicitOptOut(last.body))) return [];
+    // Kirim terjadwal ikut memutus masa diam, tetapi tidak menentukan siapa yang belum membalas.
+    let spoke: ReportMessage | undefined;
+    for (const m of c.messages)
+      if (m.sentAt < asOf && delivered(m)) {
+        last = m;
+        if (!m.broadcast) spoke = m;
+      }
+    if (!last || (spoke?.direction === 'INBOUND' && isExplicitOptOut(spoke.body))) return [];
     const quiet = asOf.getTime() - last.sentAt.getTime();
     if (quiet < COLD_MS || quiet > COLD_LOOKBACK_MS) return [];
-    const silent = last.direction === 'INBOUND' ? ('STAF' as const) : ('PELANGGAN' as const);
+    const silent = spoke?.direction === 'INBOUND' ? ('STAF' as const) : ('PELANGGAN' as const);
     return [{ ...c.ref, stage, lastAt: last.sentAt.toISOString(), silent }];
   });
   // Yang tahapnya paling jauh dan paling baru diam masih paling mungkin dihidupkan lagi.
@@ -273,6 +281,24 @@ function followUps(msgs: ReportMessage[], first: ReportMessage): number {
 }
 
 /**
+ * Posisi satu percakapan dalam jangkauan nomor, atau null bila bukan jangkauan pada periode itu (pesan pertamanya di
+ * luar periode, atau pelanggan yang menghubungi duluan). Dipakai untuk menghitung dan untuk daftar di balik angkanya.
+ */
+export function reachOf(c: Conversation, p: Period, asOf: Date) {
+  if (!inWindow(c.firstAt, p)) return null;
+  const msgs = c.messages.filter(delivered);
+  const first = msgs[0];
+  if (first?.direction !== 'OUTBOUND') return null;
+  const reply = msgs.find((m) => m.direction === 'INBOUND' && m.sentAt > first.sentAt);
+  const wait = reply ? reply.sentAt.getTime() - first.sentAt.getTime() : null;
+  if (wait !== null && wait <= REPLY_WINDOW_MS)
+    return { bucket: 'replied' as const, first, wait, followUps: 0 };
+  if (wait === null && asOf.getTime() < first.sentAt.getTime() + REPLY_WINDOW_MS)
+    return { bucket: 'waiting' as const, first, wait, followUps: 0 };
+  return { bucket: 'notReplied' as const, first, wait, followUps: followUps(msgs, first) };
+}
+
+/**
  * Jangkauan nomor untuk satu periode. Yang dihitung adalah percakapan yang pesan pertamanya (yang terkirim) dikirim staf
  * pada periode itu; pelanggan yang menghubungi duluan bukan jangkauan. Batas balasan dihitung sampai `asOf`, jadi
  * kelompok yang batasnya belum lewat masuk "waiting", bukan "tidak membalas".
@@ -302,32 +328,24 @@ export function outreach(input: {
   };
 
   for (const c of input.conversations) {
-    if (!inWindow(c.firstAt, p)) continue;
-    const msgs = c.messages.filter(delivered);
-    const first = msgs[0];
-    if (first?.direction !== 'OUTBOUND') continue;
-    const reply = msgs.find((m) => m.direction === 'INBOUND' && m.sentAt > first.sentAt);
-    const wait = reply ? reply.sentAt.getTime() - first.sentAt.getTime() : null;
+    const r = reachOf(c, p, asOf);
+    if (!r) continue;
     const o = of(c.ownerId);
     o.contacted++;
-    if (wait !== null && wait <= REPLY_WINDOW_MS) {
-      o.replied++;
-      minutes.set(c.ownerId, [...(minutes.get(c.ownerId) ?? []), wait / 60_000]);
+    o[r.bucket]++;
+    if (r.bucket === 'replied') {
+      minutes.set(c.ownerId, [...(minutes.get(c.ownerId) ?? []), r.wait / 60_000]);
       if (c.insight) {
         o.analyzedReplies++;
         if (INTERESTED.has(c.insight.stage)) o.interested++;
       }
-    } else if (wait === null && asOf.getTime() < first.sentAt.getTime() + REPLY_WINDOW_MS) {
-      o.waiting++;
-    } else {
-      o.notReplied++;
-      if (wait !== null) o.lateReplies++;
-      const n = followUps(msgs, first);
-      if (n === 0) {
+    } else if (r.bucket === 'notReplied') {
+      if (r.wait !== null) o.lateReplies++;
+      if (r.followUps === 0) {
         o.noFollowUp++;
-        if (wait === null && !(c.phone && input.optedOut?.has(c.phone)))
-          toFollow.push({ ...c.ref, contactedAt: first.sentAt.toISOString() });
-      } else if (n === 1) o.followedOnce++;
+        if (r.wait === null && !(c.phone && input.optedOut?.has(c.phone)))
+          toFollow.push({ ...c.ref, contactedAt: r.first.sentAt.toISOString() });
+      } else if (r.followUps === 1) o.followedOnce++;
       else o.followedMore++;
     }
   }

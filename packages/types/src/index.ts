@@ -780,9 +780,75 @@ export interface AnalyticsReportDto {
   lanes: LanePerformanceDto[];
   leadsGrowth: Array<{ date: string; OFFICIAL: number; OUTBOUND: number; NONE: number }>;
   leadStatus: Array<{ status: string; count: number }>;
+  /** Prospek baru pada periode menurut sumbernya */
+  leadSources: Array<{ source: string; count: number }>;
+  tiktok: TiktokReportDto;
   campaigns: CampaignPerformanceDto[];
   accounts: AccountPerformanceDto[];
   operators: OperatorProductivityDto[];
+}
+
+export interface TiktokReportDto {
+  accountsTotal: number;
+  accountsActive: number;
+  /** Tugas DM TikTok yang dibuat pada periode */
+  tasksCreated: number;
+  /** DM yang pertama kali terkirim pada periode */
+  sent: number;
+  /** DM yang balasannya dicatat operator pada periode */
+  replied: number;
+  /** Keadaan sekarang tiap tugas itu; satu tugas masuk tepat satu kelompok */
+  outcomes: {
+    /** Pesan pertamanya terlihat di chat oleh ekstensi browser */
+    browser: number;
+    /** Terkirim menurut operator (kirim manual atau mengonfirmasi hasil yang meragukan) */
+    manual: number;
+    pending: number;
+    unverified: number;
+    failed: number;
+    /** Batal, atau ditutup tanpa pernah terkirim */
+    cancelled: number;
+  };
+}
+
+/** Daftar di balik satu angka di menu Reporting. `total` sama dengan angka yang diklik; `items` dibatasi. */
+export interface ReportDrillDto {
+  total: number;
+  items: Array<{
+    id: string;
+    title: string;
+    detail: string;
+    /** Waktu yang relevan untuk baris ini, dengan `atLabel` sebagai keterangannya */
+    at: string | null;
+    atLabel: string;
+    href: string | null;
+  }>;
+}
+
+/** Tab Kepatuhan di Reporting. */
+export interface ComplianceReportDto {
+  range: { days: number; from: string; to: string };
+  dnc: {
+    /** Entri yang berlaku sekarang, per kanal */
+    active: Array<{ channel: string; count: number }>;
+    /** Entri baru pada periode */
+    added: number;
+    /** Bagian dari `added` yang dibuat karena pelanggan sendiri minta berhenti */
+    addedByOptOut: number;
+  };
+  /** Penerima kirim terjadwal yang dilewati karena daftar larangan atau permintaan berhenti */
+  blockedSends: number;
+  /** DM TikTok yang hasilnya belum dipastikan, keadaan sekarang */
+  unverifiedDm: { count: number; oldestAt: string | null };
+  /** Prospek aktif sekarang, dan berapa yang punya catatan izin berlaku di kanal mana pun */
+  consent: { leads: number; granted: number };
+  /** Pesan WhatsApp keluar pada periode, ke nomor yang saat itu sudah ada di daftar larangan */
+  afterDnc: {
+    total: number;
+    items: Array<ReportChatRef & { sentAt: string; listedAt: string; broadcast: boolean }>;
+  };
+  /** Pesan WhatsApp keluar pada periode yang memuat klaim terlarang */
+  claims: { total: number; items: ReportMetrics['claims'] };
 }
 
 // ---------------------------------------------------------------------
@@ -1171,6 +1237,8 @@ export interface ReportNarrative {
     priority?: 'SEGERA' | 'MINGGU_INI' | 'BERIKUTNYA';
   }>;
   risks: string[];
+  /** Angka di teks sudah dicocokkan dengan data; `removed` = kalimat yang dibuang. Tidak ada pada laporan lama. */
+  checked?: { removed: number };
   /** Laporan lama hanya punya `note`; yang baru memisahkan kekuatan dan hal yang perlu diperbaiki. */
   staffNotes: Array<{ staff: string; note?: string; strength?: string; improvement?: string }>;
   /** Bagian di bawah ini tidak ada pada laporan yang dibuat sebelum laporan AI diperluas. */

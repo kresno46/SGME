@@ -132,6 +132,14 @@ export type ChatInsightOutput = z.infer<typeof insightOut>;
 export type SalesReportOutput = z.infer<typeof salesReportOut>;
 export type ReportQaOutput = z.infer<typeof reportQaOut>;
 
+const numberRules = (wrong: string[]) =>
+  `CARA MENYEBUT ANGKA: jangan pernah mengetik angka. Tulis ID dari data dalam kurung siku ganda, dan sistem menggantinya dengan angka beserta labelnya. ID sudah memuat label, jadi jangan mengulang labelnya.
+Contoh: bila data memuat "[[tim.belum_dibalas]] = 4 chat menunggu balasan staf lebih dari 24 jam (tim)", tulis "Ada [[tim.belum_dibalas]]." dan bukan "Ada 4 chat menunggu."
+ID milik satu staf hanya boleh dipakai di kalimat yang menyebut kode staf itu. Bila angka yang kamu perlukan tidak punya ID, jangan sebut angkanya.` +
+  (wrong.length
+    ? `\n\nJawabanmu sebelumnya ditolak di bagian ini:\n- ${wrong.join('\n- ')}\nTulis ulang seluruhnya tanpa kesalahan itu.`
+    : '');
+
 interface RunOptions<T> {
   type: AiInteractionType;
   /** Kosong untuk job terjadwal (laporan otomatis) */
@@ -279,13 +287,18 @@ export class AiService {
     return out;
   }
 
-  async writeSalesReport(facts: string, reportId: string): Promise<SalesReportOutput> {
+  /** `wrong`: kesalahan penulisan angka pada percobaan sebelumnya, bila ini permintaan tulis ulang. */
+  async writeSalesReport(
+    facts: string,
+    reportId: string,
+    wrong: string[] = [],
+  ): Promise<SalesReportOutput> {
     const { out } = await this.run({
       type: 'SALES_REPORT',
       schemaName: 'sales_report',
       output: salesReportOut,
       system: REPORT_RULES,
-      prompt: `${data('DATA PERIODE', facts)}\n\nTulis laporan lengkap untuk atasan: apa yang terjadi, mengapa, dan apa yang harus dilakukan berikutnya. Isi semua bagian. Setiap sorotan, masalah, dan langkah harus menyebut angka atau kode pelanggan dari data; jangan menambah angka yang tidak ada. Kosongkan bagian yang datanya tidak ada, jangan mengisinya dengan dugaan. Bandingkan dengan RATA-RATA MINGGU SEBELUMNYA dan KESIMPULAN OTOMATIS bila ada.`,
+      prompt: `${data('DATA PERIODE', facts)}\n\nTulis laporan lengkap untuk atasan: apa yang terjadi, mengapa, dan apa yang harus dilakukan berikutnya. Isi semua bagian. Setiap sorotan, masalah, dan langkah harus merujuk ID angka atau kode pelanggan dari data. Kosongkan bagian yang datanya tidak ada, jangan mengisinya dengan dugaan. Bandingkan dengan RATA-RATA MINGGU SEBELUMNYA dan KESIMPULAN OTOMATIS bila ada. ${numberRules(wrong)}`,
       maxTokens: 4500,
       textOf: () => '',
       logInput: { reportId },
@@ -294,13 +307,18 @@ export class AiService {
   }
 
   /** Menjawab satu pertanyaan atasan hanya dari fakta laporan (angka dan hasil analisis), tanpa membaca chat lagi. */
-  async askReport(facts: string, question: string, reportId: string): Promise<ReportQaOutput> {
+  async askReport(
+    facts: string,
+    question: string,
+    reportId: string,
+    wrong: string[] = [],
+  ): Promise<ReportQaOutput> {
     const { out } = await this.run({
       type: 'REPORT_QA',
       schemaName: 'report_qa',
       output: reportQaOut,
       system: REPORT_RULES,
-      prompt: `${data('DATA LAPORAN', facts)}\n\n${data('PERTANYAAN ATASAN', question)}\n\nJawab hanya dari DATA LAPORAN. Bila datanya tidak memuat jawabannya, isi enoughData false dan sebut apa yang kurang. Jangan menghitung ulang angka yang tidak ada di data.`,
+      prompt: `${data('DATA LAPORAN', facts)}\n\n${data('PERTANYAAN ATASAN', question)}\n\nJawab hanya dari DATA LAPORAN. Bila datanya tidak memuat jawabannya, isi enoughData false dan sebut apa yang kurang. ${numberRules(wrong)}`,
       maxTokens: 800,
       textOf: () => '',
       logInput: { reportId },
@@ -462,9 +480,9 @@ export class AiService {
     if (!kb.sources.length) {
       return {
         answer:
-          'Knowledge Base belum berisi dokumen yang dipublikasikan, jadi AI belum boleh menjawab pertanyaan tentang produk.',
+          'Info produk belum berisi dokumen yang dipublikasikan, jadi AI belum boleh menjawab pertanyaan tentang produk.',
         handoff: true,
-        handoffReason: 'Knowledge Base kosong',
+        handoffReason: 'Info produk kosong',
         interactionId: null,
         model: this.provider ? (this.resolveModel(await this.getSettings()) ?? '-') : '-',
         simulated: this.provider?.simulated ?? false,

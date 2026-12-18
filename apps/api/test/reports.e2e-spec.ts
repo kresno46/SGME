@@ -15,12 +15,16 @@ class FakeProvider implements LlmProvider {
   requests: LlmRequest[] = [];
   fail = false;
   stage = 'SIAP_DAFTAR';
+  /** Jawaban pengganti untuk ringkasan dan tanya laporan, dipakai berurutan */
+  replies: object[] = [];
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
     this.requests.push(req);
     if (this.fail) throw new Error('mati');
-    const out =
-      req.schemaName === 'report_qa'
+    const scripted = req.schemaName === 'chat_insight' ? undefined : this.replies.shift();
+    const out = scripted
+      ? scripted
+      : req.schemaName === 'report_qa'
         ? { answer: 'Staf A punya satu pelanggan siap daftar.', enoughData: true }
         : req.schemaName === 'chat_insight'
           ? {
@@ -86,6 +90,7 @@ describe('Laporan untuk atasan (integration)', () => {
     await resetDatabase(prisma);
     fake.requests = [];
     fake.fail = false;
+    fake.replies = [];
     fake.stage = 'SIAP_DAFTAR';
     root = await loginAs(app, 'SUPER_ADMIN');
     operatorId = (
@@ -155,6 +160,18 @@ describe('Laporan untuk atasan (integration)', () => {
       .set('x-csrf-token', root.csrf)
       .send({ aiChatAnalysis: true })
       .expect(200);
+
+  const WEEK = { from: '2026-11-02', to: '2026-11-08' };
+  /** Laporan dari tombol Buat laporan: satu-satunya yang boleh memakai AI. */
+  const clicked = async () => {
+    const made = await root.agent
+      .post('/api/reports')
+      .set('x-csrf-token', root.csrf)
+      .send(WEEK)
+      .expect(201);
+    await reports.tick(MONDAY);
+    return (await root.agent.get(`/api/reports/${made.body.id}`).expect(200)).body;
+  };
 
   it('laporan mingguan dibuat mulai Senin 06.00 WIB, sekali saja, dan angkanya tidak dobel', async () => {
     await seed();
@@ -413,6 +430,55 @@ describe('Laporan untuk atasan (integration)', () => {
     await root.agent.get('/api/reports/live?from=2099-01-01&to=2099-01-07').expect(400);
   });
 
+  it('pesan kirim terjadwal tidak dihitung sebagai balasan staf', async () => {
+    const old = await session('s0~lama', { deletedAt: at('2026-11-01T00:00:00'), ownPhone: null });
+    const live = await session('s1');
+    const rina: Msg[] = [
+      ['INBOUND', '2026-11-03T09:00:00', 'Mau tanya dong', 'R1'],
+      ['OUTBOUND', '2026-11-03T14:00:00', 'Promo minggu ini kak', 'R2'],
+    ];
+    // Salinan hasil sinkron riwayat di slot lama tidak punya clientMessageId.
+    await chat(old.id, '6281500000001', 'Rina', rina);
+    const current = await chat(live.id, '6281500000001', 'Rina', rina);
+    await chat(live.id, '6281500000002', 'Wawan', [
+      ['INBOUND', '2026-11-03T09:00:00', 'Cara daftar?', 'W1'],
+      ['OUTBOUND', '2026-11-03T10:00:00', '', 'W2'],
+      ['OUTBOUND', '2026-11-03T11:00:00', 'Begini caranya kak', 'W3'],
+    ]);
+    await chat(live.id, '6281500000003', 'Lia', [
+      ['INBOUND', '2026-11-03T09:00:00', 'Halo', 'L1'],
+      ['OUTBOUND', '2026-11-03T09:03:00', 'Halo kak', 'L2'],
+    ]);
+    const hex = '0123456789abcdef0123456789abcdef';
+    const sentAs = (externalId: string, clientMessageId: string, where: object = {}) =>
+      prisma.whatsappMessage.updateMany({
+        where: { externalId, ...where },
+        data: { clientMessageId },
+      });
+    await sentAs('R2', `bc${hex}`, { chatId: current.id });
+    await sentAs('W2', `bv${hex}`);
+    // ID balasan manual berupa UUID, yang kebetulan boleh berawalan "bc".
+    await sentAs('L2', 'bc123456-89ab-4cde-8f01-23456789abcd');
+
+    const { metrics } = (
+      await root.agent.get('/api/reports/live?from=2026-11-02&to=2026-11-15').expect(200)
+    ).body;
+    expect(metrics.current).toMatchObject({ outbound: 4, unanswered: 1, medianReplyMinutes: 62 });
+    expect(metrics.unanswered).toMatchObject([
+      { contact: 'Rina', waitingSince: at('2026-11-03T09:00:00').toISOString() },
+    ]);
+    expect(metrics.replySpeed.total).toEqual({
+      within5: 1,
+      within60: 0,
+      within1440: 1,
+      over1440: 0,
+    });
+    const silent = Object.fromEntries(
+      metrics.cold.items.map((i: { contact: string; silent: string }) => [i.contact, i.silent]),
+    );
+    expect(silent).toEqual({ Rina: 'STAF', Wawan: 'PELANGGAN', Lia: 'PELANGGAN' });
+  });
+
   it('hanya Super Admin yang boleh membuka, membuat, dan mengubah pengaturan laporan', async () => {
     for (const role of ['ADMIN', 'MARKETING_OPERATOR', 'VIEWER'] as const) {
       const s = await loginAs(app, role);
@@ -444,10 +510,43 @@ describe('Laporan untuk atasan (integration)', () => {
     );
   });
 
+  it('AI hanya jalan lewat tombol: laporan mingguan tidak memanggil AI, klik saat mingguan masih antre tetap dapat AI', async () => {
+    await seed();
+    await enableAi();
+    const auto = await prisma.report.create({
+      data: {
+        periodStart: at('2026-11-02T00:00:00'),
+        periodEnd: at('2026-11-09T00:00:00'),
+        weeklyKey: '2026-11-02',
+      },
+    });
+    const made = await root.agent
+      .post('/api/reports')
+      .set('x-csrf-token', root.csrf)
+      .send(WEEK)
+      .expect(201);
+    expect(made.body.id).not.toBe(auto.id);
+
+    await reports.tick(MONDAY);
+    const get = async (id: string) => (await root.agent.get(`/api/reports/${id}`).expect(200)).body;
+    expect(await get(auto.id)).toMatchObject({
+      status: 'DONE',
+      withAi: false,
+      narrative: null,
+      metrics: { ai: { enabled: false, analyzed: 0 } },
+    });
+    expect(await get(made.body.id)).toMatchObject({ status: 'DONE', withAi: true });
+    expect(
+      await prisma.aiInteraction.count({
+        where: { input: { path: ['reportId'], equals: auto.id } },
+      }),
+    ).toBe(0);
+  });
+
   it('dengan AI: nama, nomor, dan email tidak ikut terkirim; kode dipetakan balik; chat lama tidak dianalisis ulang', async () => {
     await seed();
     await enableAi();
-    const r = await weekly();
+    const r = await clicked();
 
     const sent = fake.requests.map((q) => q.user).join('\n');
     for (const secret of ['Budi', 'Santoso', 'Sari', '6281234567890', '3456', 'sari@contoh.id'])
@@ -488,24 +587,24 @@ describe('Laporan untuk atasan (integration)', () => {
       'NADA PELANGGAN',
       'PERTANYAAN PELANGGAN YANG BELUM DIJAWAB',
       'Cara daftar gimana? Hubungi [nomor]',
-      'CHAT DIBACA AI: 2',
+      '[[ai.dibaca]] = 2 chat dibaca AI',
     ])
       expect(facts).toContain(part);
     expect(facts).not.toContain('Pengguna Marketing');
     const listed = (await root.agent.get('/api/reports').expect(200)).body;
-    expect(listed[0].withAi).toBe(true);
+    expect(listed.find((x: { id: string }) => x.id === r.id).withAi).toBe(true);
     expect(await prisma.aiInteraction.count({ where: { type: 'CHAT_INSIGHT' } })).toBe(2);
 
     fake.requests = [];
     await prisma.report.deleteMany();
-    await weekly();
+    await clicked();
     expect(fake.requests.map((q) => q.schemaName)).toEqual(['sales_report']);
   });
 
   it('penilaian staf atas analisis AI: bukti tersimpan tanpa nomor, penilaian dihitung, dan dikosongkan saat dianalisis ulang', async () => {
     await seed();
     await enableAi();
-    const r = await weekly();
+    const r = await clicked();
     const hot = r.metrics.hot as Array<{ chatId: string; contact: string; evidence: string }>;
     expect(hot[0]!.evidence).toBe('Cara daftar gimana? WA saya [nomor]');
     const rate = (chatId: string, verdict: string | null) =>
@@ -542,7 +641,7 @@ describe('Laporan untuk atasan (integration)', () => {
       },
     });
     await prisma.report.deleteMany();
-    await weekly();
+    await clicked();
     expect((await root.agent.get('/api/reports/ai-accuracy').expect(200)).body).toMatchObject({
       right: 0,
       wrong: 0,
@@ -562,7 +661,7 @@ describe('Laporan untuk atasan (integration)', () => {
   it('tanya laporan: hanya dari fakta laporan, tanpa nama atau nomor, dengan sensor pada pertanyaan', async () => {
     await seed();
     await enableAi();
-    const r = await weekly();
+    const r = await clicked();
     fake.requests = [];
     const ask = (question: string, id = r.id) =>
       root.agent.post(`/api/reports/${id}/ask`).set('x-csrf-token', root.csrf).send({ question });
@@ -602,17 +701,175 @@ describe('Laporan untuk atasan (integration)', () => {
       .expect(403);
   });
 
+  describe('angka di teks AI diisi kode dari ID', () => {
+    const written = (patch: object) => ({
+      summary: 'Ada [[tim.chat_aktif]].',
+      highlights: [],
+      problems: [],
+      actions: [],
+      staffNotes: [],
+      customerVoice: '',
+      decisions: [],
+      risks: [],
+      dataLimits: [],
+      ...patch,
+    });
+    const calls = (schema: string) => fake.requests.filter((q) => q.schemaName === schema);
+    const report = async (...replies: object[]) => {
+      await seed();
+      await enableAi();
+      fake.replies = replies;
+      return clicked();
+    };
+
+    it('angka yang benar ada tetapi milik metrik lain tidak lolos: AI diminta memakai ID', async () => {
+      // 3 adalah jumlah chat aktif; yang menunggu balasan hanya 1.
+      const r = await report(
+        written({ summary: 'Ada 3 chat menunggu balasan staf.' }),
+        written({ summary: 'Ada [[tim.belum_dibalas]].' }),
+      );
+      expect(calls('sales_report')).toHaveLength(2);
+      const [first, second] = calls('sales_report');
+      expect(first!.user).toContain(
+        '[[tim.belum_dibalas]] = 1 chat menunggu balasan staf lebih dari 24 jam (tim)',
+      );
+      expect(first!.user).toContain('[[tim.chat_aktif]] = 3 chat aktif (tim)');
+      expect(second!.user).toContain('angka 3 ditulis langsung');
+      expect(r.narrative).toMatchObject({
+        summary: 'Ada 1 chat menunggu balasan staf lebih dari 24 jam (tim).',
+        checked: { removed: 0 },
+      });
+    });
+
+    it('ID diganti angka dan labelnya di semua bagian, termasuk judul dan saran', async () => {
+      const r = await report(
+        written({
+          summary: '[[tim.dihubungi]] minggu ini.',
+          highlights: [{ title: 'Aktif', detail: 'Tercatat [[ tim.chat_aktif ]].' }],
+          actions: [
+            {
+              title: 'Balas dalam 15 menit',
+              reason: 'Ada [[tim.belum_dibalas]].',
+              who: 'Tim',
+              refs: [],
+              priority: 'SEGERA',
+            },
+          ],
+          decisions: ['Tambah 2 staf?'],
+        }),
+      );
+      expect(calls('sales_report')).toHaveLength(1);
+      expect(r.narrative).toMatchObject({
+        summary: '1 nomor dihubungi (tim) minggu ini.',
+        highlights: [{ title: 'Aktif', detail: 'Tercatat 3 chat aktif (tim).' }],
+        actions: [
+          {
+            title: 'Balas dalam 15 menit',
+            reason: 'Ada 1 chat menunggu balasan staf lebih dari 24 jam (tim).',
+          },
+        ],
+        decisions: ['Tambah 2 staf?'],
+      });
+    });
+
+    it('tetap salah setelah ditulis ulang: kalimatnya dibuang dan jumlahnya dicatat', async () => {
+      const bad = written({
+        summary: 'Ada [[tim.chat_aktif]]. Tingkat balas melonjak 73%.',
+        highlights: [
+          { title: 'Jangkauan', detail: '[[tim.dihubungi]].' },
+          { title: 'Naik 4.512 pesan', detail: 'Ramai.' },
+        ],
+        problems: [{ title: 'Lambat', detail: 'Ada [[tim.karangan]].', severity: 'TINGGI' }],
+        actions: [
+          {
+            title: 'Cek antrean',
+            reason: 'Ada [[tim.belum_dibalas]]. Sudah 654 orang menunggu.',
+            who: 'Tim',
+            refs: [],
+            priority: 'SEGERA',
+          },
+        ],
+        risks: ['Kerugian [[tim.rugi]].', 'Sampel kecil.'],
+      });
+      const r = await report(bad, bad);
+      expect(calls('sales_report')).toHaveLength(2);
+      expect(calls('sales_report')[1]!.user).toContain('[[tim.karangan]] tidak ada di daftar');
+      expect(r.narrative).toMatchObject({
+        summary: 'Ada 3 chat aktif (tim).',
+        highlights: [{ title: 'Jangkauan', detail: '1 nomor dihubungi (tim).' }],
+        problems: [],
+        actions: [{ reason: 'Ada 1 chat menunggu balasan staf lebih dari 24 jam (tim).' }],
+        risks: ['Sampel kecil.'],
+        checked: { removed: 5 },
+      });
+    });
+
+    it('seluruh ringkasan salah: diganti keterangan, bukan dibiarkan kosong', async () => {
+      const bad = written({ summary: 'Minggu ini ada 987 chat.' });
+      const r = await report(bad, bad);
+      expect(r.narrative.summary).toBe(
+        'Ringkasan AI tidak ditampilkan karena angkanya tidak bisa dipastikan dari data. Lihat angka di bawah.',
+      );
+    });
+
+    it('penulisan ulang gagal: hasil pertama tetap dipakai tanpa kalimat yang salah', async () => {
+      const r = await report(written({ summary: 'Ada [[tim.chat_aktif]]. Ada 987 nomor.' }), {
+        bukan: 'format laporan',
+      });
+      expect(r.status).toBe('DONE');
+      expect(r.narrative).toMatchObject({
+        summary: 'Ada 3 chat aktif (tim).',
+        checked: { removed: 1 },
+      });
+    });
+
+    it('tanya laporan memakai aturan yang sama', async () => {
+      const r = await report();
+      const ask = () =>
+        root.agent
+          .post(`/api/reports/${r.id}/ask`)
+          .set('x-csrf-token', root.csrf)
+          .send({ question: 'Berapa chat yang menunggu?' })
+          .expect(201);
+      const say = (answer: string) => ({ answer, enoughData: true });
+
+      fake.requests = [];
+      fake.replies = [say('Ada 3 chat menunggu.'), say('Ada [[tim.belum_dibalas]].')];
+      expect((await ask()).body).toEqual(
+        say('Ada 1 chat menunggu balasan staf lebih dari 24 jam (tim).'),
+      );
+      expect(calls('report_qa')).toHaveLength(2);
+
+      fake.replies = [
+        say('Ada [[tim.chat_aktif]]. Naik 73%.'),
+        say('Ada [[tim.chat_aktif]]. Naik 73%.'),
+      ];
+      expect((await ask()).body).toEqual(
+        say(
+          'Ada 3 chat aktif (tim). (Sebagian jawaban dibuang karena angkanya tidak bisa dipastikan dari data.)',
+        ),
+      );
+
+      fake.replies = [say('Ada 987 chat aktif.'), say('Ada 987 chat aktif.')];
+      expect((await ask()).body).toEqual(
+        say(
+          'Jawaban AI tidak ditampilkan karena angkanya tidak bisa dipastikan dari data laporan ini. Coba tanyakan dengan kalimat lain.',
+        ),
+      );
+    });
+  });
+
   it('biaya per laporan: harga kosong ditandai, lalu diperkirakan setelah harga diisi', async () => {
     await seed();
     await enableAi();
-    const r = await weekly();
+    const r = await clicked();
     const costs = async () => (await root.agent.get('/api/reports/costs').expect(200)).body;
     const row = async (id: string) =>
       (await costs()).reports.find((x: { id: string }) => x.id === id);
 
     const before = await costs();
     expect(before.priceConfigured).toBe(false);
-    expect(before.reports[0]).toMatchObject({
+    expect(before.reports.find((x: { id: string }) => x.id === r.id)).toMatchObject({
       id: r.id,
       calls: 3,
       chats: 2,
@@ -648,7 +905,7 @@ describe('Laporan untuk atasan (integration)', () => {
   it('corong memakai riwayat tahap, dan prospek dingin terdaftar setelah 7 hari diam', async () => {
     await seed();
     await enableAi();
-    const first = await weekly();
+    const first = await clicked();
     expect(first.metrics.funnel).toMatchObject({ rejected: 0, notProspect: 0 });
     expect(first.metrics.funnel.stages.map((s: { reached: number }) => s.reached)).toEqual([
       3, 2, 2, 2, 2,
@@ -698,7 +955,7 @@ describe('Laporan untuk atasan (integration)', () => {
     await enableAi();
     env().REPORTS_AI_ENABLED = false;
     try {
-      const r = await weekly();
+      const r = await clicked();
       expect(r.status).toBe('DONE');
       expect(r.narrative).toBeNull();
       expect(r.metrics.ai).toMatchObject({ analyzed: 0, pending: 0 });
@@ -713,13 +970,208 @@ describe('Laporan untuk atasan (integration)', () => {
     await seed();
     await enableAi();
     fake.fail = true;
-    const r = await weekly();
+    const r = await clicked();
     expect(r.status).toBe('DONE');
     expect(r.narrative).toBeNull();
     expect(r.metrics.current.activeChats).toBe(3);
     expect(r.metrics.ai).toMatchObject({ analyzed: 0, pending: 2 });
     expect(r.withAi).toBe(false); // AI gagal: tidak ada hasil AI di laporan
     expect(r.metrics.ai.note).toBeTruthy();
+  });
+
+  it('tab Kepatuhan: pesan ke nomor terlarang, klaim terlarang, dan daftar larangan', async () => {
+    const day = 86_400_000;
+    const ago = (days: number) => new Date(Date.now() - days * day);
+    const live = await session('s1');
+    const old = await session('s0~lama', { deletedAt: ago(20) });
+    const msg = (
+      externalId: string,
+      daysAgo: number,
+      body: string,
+      direction: 'INBOUND' | 'OUTBOUND' = 'OUTBOUND',
+      status: 'SENT' | 'FAILED' | 'RECEIVED' = 'SENT',
+    ) => ({ externalId, body, direction, status, sentAt: ago(daysAgo) });
+    const messages = [
+      msg('C1', 10, 'Halo kak'),
+      msg('C2', 6, 'stop', 'INBOUND', 'RECEIVED'),
+      msg('C3', 2, 'Kak, dijamin profit 30%'),
+      msg('C4', 1, 'gagal', 'OUTBOUND', 'FAILED'),
+    ];
+    // Salinan di slot lama: pesan yang sama tidak boleh terhitung dua kali.
+    for (const sessionId of [old.id, live.id])
+      await prisma.whatsappChat.create({
+        data: {
+          sessionId,
+          ownerId: operatorId,
+          chatId: '6281999@c.us',
+          contactPhone: '6281999',
+          contactName: 'Wati',
+          messages: { create: messages },
+        },
+      });
+    await prisma.doNotContactEntry.createMany({
+      data: [
+        {
+          channel: 'PHONE',
+          valueNormalized: '6281999',
+          reason: 'Meminta berhenti lewat whatsapp',
+          createdAt: ago(5),
+        },
+        { channel: 'TIKTOK_DM', valueNormalized: 'lama', createdAt: ago(60) },
+      ],
+    });
+    const lead = await prisma.lead.create({ data: { source: 'MANUAL', phone: '628111' } });
+    await prisma.leadConsent.create({
+      data: { leadId: lead.id, channel: 'WHATSAPP', status: 'GRANTED', source: 'MANUAL_ENTRY' },
+    });
+    await prisma.lead.create({ data: { source: 'MANUAL', phone: '628112' } });
+    await prisma.lead.create({ data: { source: 'MANUAL', deletedAt: new Date() } });
+
+    const { body } = await root.agent.get('/api/reports/compliance?days=30').expect(200);
+    expect(body).toMatchObject({
+      dnc: { added: 1, addedByOptOut: 1 },
+      blockedSends: 0,
+      unverifiedDm: { count: 0, oldestAt: null },
+      consent: { leads: 2, granted: 1 },
+      afterDnc: { total: 1, items: [{ contact: 'Wati', openable: true, broadcast: false }] },
+      claims: { total: 1, items: [{ contact: 'Wati', quote: 'Kak, dijamin profit 30%' }] },
+    });
+    expect(body.dnc.active).toHaveLength(2);
+    expect(fake.requests).toHaveLength(0);
+
+    await root.agent.get('/api/reports/compliance?days=0').expect(400);
+    const admin = await loginAs(app, 'ADMIN');
+    await admin.agent.get('/api/reports/compliance').expect(403);
+  });
+
+  it('angka laporan langsung yang diklik membuka daftar chat dengan jumlah yang sama, juga dengan filter staf', async () => {
+    await seed();
+    const otherId = (await prisma.user.findUniqueOrThrow({ where: { email: TEST_USERS.ADMIN } }))
+      .id;
+    const other = await prisma.wahaSession.create({
+      data: { userId: otherId, sessionName: 's-lain', ownPhone: '628555' },
+    });
+    await prisma.whatsappChat.create({
+      data: {
+        sessionId: other.id,
+        ownerId: otherId,
+        chatId: '6281777@c.us',
+        contactPhone: '6281777',
+        contactName: 'Milik Admin',
+        messages: {
+          create: [
+            {
+              direction: 'OUTBOUND',
+              status: 'SENT',
+              body: 'Halo',
+              sentAt: at('2026-11-03T08:00:00'),
+            },
+          ],
+        },
+      },
+    });
+
+    const week = 'from=2026-11-02&to=2026-11-08';
+    const check = async (filters: string) => {
+      const m: ReportMetrics = (
+        await root.agent.get(`/api/reports/live?${week}${filters}`).expect(200)
+      ).body.metrics;
+      const o = m.outreach!.current;
+      const expected = {
+        activeChats: m.current.activeChats,
+        newChats: m.current.newChats,
+        unanswered: m.current.unanswered,
+        contacted: o.contacted,
+        replied: o.replied,
+        waiting: o.waiting,
+        notReplied: o.notReplied,
+        noFollowUp: o.noFollowUp,
+        followedOnce: o.followedOnce,
+        followedMore: o.followedMore,
+      };
+      for (const [metric, count] of Object.entries(expected)) {
+        const res = await root.agent
+          .get(`/api/reports/live/detail?${week}${filters}&metric=${metric}`)
+          .expect(200);
+        expect([metric, res.body.total, res.body.items.length]).toEqual([metric, count, count]);
+      }
+      return m;
+    };
+
+    expect((await check('')).outreach!.current.contacted).toBe(2);
+    const mine = await check(`&staffId=${operatorId}`);
+    expect(mine.current.activeChats).toBe(3);
+    expect(mine.staff).toHaveLength(1);
+    const theirs = await check(`&staffId=${otherId}`);
+    expect(theirs.current.activeChats).toBe(1);
+
+    const admin = await loginAs(app, 'ADMIN');
+    await admin.agent.get(`/api/reports/live/detail?${week}&metric=contacted`).expect(403);
+  });
+
+  it('angka tab Kepatuhan yang diklik membuka daftar dengan jumlah yang sama', async () => {
+    const day = 86_400_000;
+    const lead = await prisma.lead.create({
+      data: { source: 'MANUAL', phone: '628211', ownerId: operatorId },
+    });
+    await prisma.lead.create({ data: { source: 'MANUAL', phone: '628212' } });
+    await prisma.leadConsent.create({
+      data: { leadId: lead.id, channel: 'WHATSAPP', status: 'GRANTED', source: 'MANUAL_ENTRY' },
+    });
+    await prisma.doNotContactEntry.createMany({
+      data: [
+        { channel: 'PHONE', valueNormalized: '628213' },
+        { channel: 'PHONE', valueNormalized: '628214', createdAt: new Date(Date.now() - 60 * day) },
+      ],
+    });
+    const account = await prisma.tikTokAccount.create({
+      data: { username: 'akun', displayName: 'A', lane: 'OUTBOUND' },
+    });
+    const task = await prisma.outreachTask.create({
+      data: { leadId: lead.id, tiktokAccountId: account.id, ownerId: operatorId },
+    });
+    await prisma.browserDmDelivery.create({
+      data: {
+        taskId: task.id,
+        accountId: account.id,
+        requestedById: operatorId,
+        username: 'target',
+        senderUsername: 'akun',
+        message: 'halo',
+        status: 'UNVERIFIED',
+      },
+    });
+
+    const check = async (filters: string) => {
+      const body = (await root.agent.get(`/api/reports/compliance?${filters}`).expect(200)).body;
+      const expected = {
+        dncActive: body.dnc.active.reduce((n: number, c: { count: number }) => n + c.count, 0),
+        dncAdded: body.dnc.added,
+        blocked: body.blockedSends,
+        unverified: body.unverifiedDm.count,
+        noConsent: body.consent.leads - body.consent.granted,
+      };
+      for (const [metric, count] of Object.entries(expected)) {
+        const res = await root.agent
+          .get(`/api/reports/compliance/detail?${filters}&metric=${metric}`)
+          .expect(200);
+        expect([metric, res.body.total, res.body.items.length]).toEqual([metric, count, count]);
+      }
+      return expected;
+    };
+
+    expect(await check('days=30')).toEqual({
+      dncActive: 2,
+      dncAdded: 1,
+      blocked: 0,
+      unverified: 1,
+      noConsent: 1,
+    });
+    expect(await check(`days=30&staffId=${operatorId}`)).toMatchObject({
+      unverified: 1,
+      noConsent: 0,
+    });
+    await root.agent.get('/api/reports/compliance?from=2026-11-08&to=2026-11-02').expect(400);
   });
 
   it('sensor menyisakan harga, menutup nomor, email, dan kode rahasia', () => {

@@ -14,7 +14,7 @@ export class SimulatedProvider implements LlmProvider {
     const tag = '[SIMULASI]';
     const outputs: Record<string, unknown> = {
       knowledge_answer: {
-        answer: `${tag} Ini contoh jawaban. Dengan model sungguhan, jawaban disusun dari Knowledge Base Solid Mini.`,
+        answer: `${tag} Ini contoh jawaban. Dengan model sungguhan, jawaban disusun dari info produk Solid Mini.`,
         handoff: false,
         handoffReason: '',
         usedSourceNumbers: [],

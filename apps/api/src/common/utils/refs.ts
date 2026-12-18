@@ -47,3 +47,23 @@ export function startOfMonth(now = new Date(), timeZone = BUSINESS_TIMEZONE) {
   );
   return new Date(today.getTime() - (dayOfMonth - 1) * 86_400_000);
 }
+
+/** Rentang laporan: tanggal WIB `from`–`to` (kedua ujung ikut) bila diisi, selain itu `days` hari terakhir. */
+export function reportRange(q: { days: number; from?: string; to?: string }, now = new Date()) {
+  const day = 86_400_000;
+  if (!q.from || !q.to)
+    return {
+      from: new Date(startOfToday(now).getTime() - (q.days - 1) * day),
+      to: now,
+      days: q.days,
+    };
+  const midnight = (d: string) => Date.parse(`${d}T00:00:00+07:00`);
+  return {
+    from: new Date(midnight(q.from)),
+    to: new Date(Math.min(midnight(q.to) + day - 1, now.getTime())),
+    days: Math.round((midnight(q.to) - midnight(q.from)) / day) + 1,
+  };
+}
+
+/** Baris terbanyak yang dikembalikan saat sebuah angka laporan diklik. */
+export const DRILL_LIMIT = 200;
