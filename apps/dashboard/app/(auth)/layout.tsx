@@ -14,11 +14,13 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         />
         <div className="leading-tight">
           <p className="font-semibold">Marketing Bias Growth</p>
-          <p className="text-sm text-muted-foreground">Dashboard pemasaran & CRM</p>
+          <p className="text-sm text-muted-foreground">Dashboard pemasaran dan data prospek</p>
         </div>
       </div>
       <div className="w-full max-w-sm rounded-xl border bg-card p-6 shadow-sm">{children}</div>
-      <p className="mt-6 text-xs text-muted-foreground">© {new Date().getFullYear()} Marketing Bias Growth</p>
+      <p className="mt-6 text-xs text-muted-foreground">
+        © {new Date().getFullYear()} Marketing Bias Growth
+      </p>
     </div>
   );
 }

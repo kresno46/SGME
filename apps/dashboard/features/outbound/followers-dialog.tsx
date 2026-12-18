@@ -46,7 +46,7 @@ export function FollowersDialog({
     setReading(true);
     try {
       if (file.size > 256 * 1024)
-        throw new Error('File maksimal 256 KB. Ekspor maksimal 250 username per batch.');
+        throw new Error('File maksimal 256 KB. Ekspor maksimal 250 username sekali jalan.');
       const parsed = followerBatchSchema.safeParse(JSON.parse(await file.text()));
       if (!parsed.success)
         throw new Error(`Format file SMGE tidak valid: ${parsed.error.issues[0]?.message}`);
@@ -88,8 +88,9 @@ export function FollowersDialog({
         <DialogHeader>
           <DialogTitle>Ambil followers · @{account.username}</DialogTitle>
           <DialogDescription>
-            Pengambilan melalui browser yang Anda login sendiri. Hasil masuk ke CRM dan antrean
-            prospek untuk akun pengirim yang dipilih. File boleh berasal dari akun TikTok lain.
+            Pengambilan melalui browser yang Anda login sendiri. Hasil masuk ke daftar prospek dan
+            antrean prospek untuk akun pengirim yang dipilih. File boleh berasal dari akun TikTok
+            lain.
           </DialogDescription>
         </DialogHeader>
         <ol className="list-decimal space-y-2 pl-5 text-sm">
@@ -125,9 +126,10 @@ export function FollowersDialog({
           </Button>
         </div>
         <p className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-          Maksimal {FOLLOWER_BATCH_LIMIT} username per batch, dari daftar yang tampil. Hasil bisa
-          parsial dan tidak diverifikasi API TikTok. Sesi browser terpisah dari Login Kit. Simpan
-          atau ekspor sebelum refresh tab. Mengikuti akun tidak otomatis berarti memberi izin DM.
+          Maksimal {FOLLOWER_BATCH_LIMIT} username sekali jalan, dari daftar yang tampil. Hasil bisa
+          tidak lengkap dan tidak diverifikasi API TikTok. Sesi browser terpisah dari Login Kit.
+          Simpan atau ekspor sebelum refresh tab. Mengikuti akun tidak otomatis berarti memberi izin
+          DM.
         </p>
         <FormError message={error} />
         <FormField label="File hasil pengambilan (.json)" htmlFor="follower-file">
@@ -178,8 +180,8 @@ export function FollowersDialog({
           <p role="status" className="rounded-md border p-3 text-sm">
             Tersimpan: <strong>{result.created}</strong> prospek baru. Dilewati: {result.existing}{' '}
             sudah ada, {result.blocked} larangan kontak, {result.self} akun sendiri,{' '}
-            {result.duplicateRows} baris duplikat. Periksa CRM atau Antrean prospek; belum ada DM
-            yang dikirim.
+            {result.duplicateRows} baris duplikat. Periksa daftar prospek atau Antrean prospek;
+            belum ada DM yang dikirim.
           </p>
         )}
         {account.status !== 'ACTIVE' && (

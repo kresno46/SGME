@@ -28,7 +28,7 @@ export function AiResultFooter({ meta }: { meta: AiResultMeta }) {
         </Badge>
       )}
       {meta.sources.map((s) => (
-        <Badge key={s.id} variant="secondary" title="Sumber Knowledge Base">
+        <Badge key={s.id} variant="secondary" title="Sumber info produk">
           <BookOpen /> {s.title}
         </Badge>
       ))}
@@ -82,7 +82,7 @@ export function AiStatusBanner({ status }: { status: AiStatusDto | undefined }) 
           <Bot className="size-4" /> AI belum aktif
         </p>
         <p className="mt-1 text-muted-foreground">
-          {status.notReadyReason} Fitur lain tetap dapat dipakai; Knowledge Base bisa disiapkan dari
+          {status.notReadyReason} Fitur lain tetap dapat dipakai; info produk bisa disiapkan dari
           sekarang.
         </p>
       </div>
@@ -101,8 +101,8 @@ export function AiStatusBanner({ status }: { status: AiStatusDto | undefined }) 
       )}
       {status.publishedDocuments === 0 && (
         <div className="mb-4 rounded-lg border border-warning/50 bg-warning/10 p-4 text-sm">
-          Knowledge Base belum memiliki dokumen yang dipublikasikan, sehingga AI tidak boleh
-          menjawab pertanyaan tentang produk.{' '}
+          Info produk belum punya dokumen yang dipublikasikan, sehingga AI tidak boleh menjawab
+          pertanyaan tentang produk.{' '}
           {can(PERMISSIONS.KNOWLEDGE_MANAGE) && (
             <Link
               href="/ai-sales?tab=knowledge"

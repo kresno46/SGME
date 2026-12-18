@@ -50,7 +50,7 @@ function AskCard({ disabled }: { disabled: boolean }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Search className="size-4" /> Tanya Knowledge Base
+          <Search className="size-4" /> Tanya soal produk
         </CardTitle>
         <CardDescription>
           Cek jawaban resmi tentang Solid Mini sebelum membalas calon pengguna.
@@ -104,7 +104,7 @@ function ReplyCard({ disabled }: { disabled: boolean }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <MessageSquareReply className="size-4" /> Saran balasan (Copilot)
+          <MessageSquareReply className="size-4" /> Saran balasan dari AI
         </CardTitle>
         <CardDescription>
           Tempel pesan dari calon pengguna. AI menyarankan balasan; Anda meninjau dan mengirimnya

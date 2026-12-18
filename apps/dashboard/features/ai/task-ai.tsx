@@ -36,7 +36,7 @@ export function AiDraftHelper({
         <Button
           variant="outline"
           disabled={!ready || draft.isPending}
-          title={ready ? undefined : 'AI belum dikonfigurasi'}
+          title={ready ? undefined : 'AI belum diatur'}
           onClick={() => {
             setError(null);
             draft.mutate(

@@ -94,7 +94,7 @@ function SettingsForm({
         <CardHeader>
           <CardTitle>Model & mode</CardTitle>
           <CardDescription>
-            Provider: {status?.provider ?? 'belum dikonfigurasi'}
+            Provider: {status?.provider ?? 'belum diatur'}
             {status?.simulated && ' (simulasi)'}. API key diatur di file .env server, tidak pernah
             lewat dashboard.
           </CardDescription>
@@ -115,7 +115,7 @@ function SettingsForm({
           </FormField>
           <FormField
             label="Mode"
-            hint="Auto-reply resmi baru dapat diaktifkan setelah integrasi messaging TikTok tersedia dan mengizinkannya (Fase 4)."
+            hint="Balas otomatis baru bisa diaktifkan setelah TikTok membuka akses pesan resmi untuk aplikasi ini."
           >
             <Select value="COPILOT" disabled>
               <SelectTrigger>

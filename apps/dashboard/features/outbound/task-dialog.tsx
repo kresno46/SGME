@@ -169,7 +169,7 @@ function TaskBody({ taskId }: { taskId: string }) {
           {t.lead.name ?? 'Prospek tanpa nama'}{' '}
           {t.channel === 'TIKTOK_DM' && ['APPROVED', 'WAITING_REVIEW'].includes(t.status) ? (
             <Badge variant="secondary">
-              {t.status === 'APPROVED' ? 'Siap dikirim' : 'Belum diantrekan'}
+              {t.status === 'APPROVED' ? 'Siap dikirim' : 'Belum masuk antrean'}
             </Badge>
           ) : (
             <TaskStatusBadge status={t.status} />
@@ -312,7 +312,7 @@ function TaskBody({ taskId }: { taskId: string }) {
                 <Button disabled={busy} onClick={() => void queueBrowser()}>
                   <Send />{' '}
                   {t.sentCount > 0
-                    ? 'Antrekan follow-up via extension'
+                    ? 'Masukkan follow-up ke antrean lewat extension'
                     : 'Siapkan pengiriman browser'}
                 </Button>
               )}
@@ -750,7 +750,7 @@ function CompletePanel({
         label="Hasil"
         hint={
           outcome === 'REGISTERED'
-            ? 'Registrasi dikonfirmasi operator; verifikasi otomatis tersedia di Fase 5.'
+            ? 'Pendaftaran dikonfirmasi operator; pengecekan otomatis menyusul setelah Solid Mini tersambung.'
             : undefined
         }
       >

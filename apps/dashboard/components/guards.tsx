@@ -79,7 +79,7 @@ export function ComingSoon({
           <EmptyState
             icon={(icon && ICONS[icon]) || Construction}
             title="Modul ini belum tersedia"
-            description="Struktur database untuk modul ini sudah disiapkan. Antarmuka dan API akan dibangun pada fase yang dijadwalkan."
+            description="Modul ini sedang disiapkan dan belum bisa dipakai."
             className="py-8"
           />
           <ul className="mx-auto grid max-w-2xl gap-2 text-sm sm:grid-cols-2">

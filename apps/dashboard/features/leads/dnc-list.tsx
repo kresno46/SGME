@@ -87,7 +87,7 @@ export function DncList() {
         <EmptyState
           icon={Ban}
           title="Daftar larangan kontak kosong"
-          description="Kontak yang meminta tidak dihubungi akan tercatat di sini dan otomatis dikecualikan dari outbound."
+          description="Kontak yang meminta tidak dihubungi akan tercatat di sini dan otomatis dikecualikan dari pengiriman DM."
         />
       ) : (
         <>

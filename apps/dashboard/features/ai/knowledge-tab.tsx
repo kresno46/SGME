@@ -132,7 +132,7 @@ export function KnowledgeTab() {
       ) : !q.data?.items.length ? (
         <EmptyState
           icon={BookOpen}
-          title="Knowledge Base masih kosong"
+          title="Info produk masih kosong"
           description="Tambahkan profil produk, fitur, cara daftar & instalasi, FAQ, harga, syarat & ketentuan, dan kebijakan privasi."
           action={
             canManage && (

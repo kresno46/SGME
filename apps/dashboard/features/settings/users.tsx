@@ -150,9 +150,9 @@ export function UsersCard() {
       label: 'Buka kunci',
     },
     reset2fa: {
-      title: 'Reset 2FA pengguna?',
-      desc: 'Pengguna harus menyiapkan ulang 2FA. Semua sesinya diakhiri.',
-      label: 'Reset 2FA',
+      title: 'Atur ulang verifikasi dua langkah pengguna?',
+      desc: 'Pengguna harus menyiapkan ulang verifikasi dua langkah. Semua sesinya diakhiri.',
+      label: 'Atur ulang verifikasi dua langkah',
     },
   };
 
@@ -271,7 +271,7 @@ export function UsersCard() {
                           <Lock /> Terkunci
                         </Badge>
                       )}
-                      {u.twoFactorEnabled && <Badge variant="outline">2FA</Badge>}
+                      {u.twoFactorEnabled && <Badge variant="outline">Verifikasi 2 langkah</Badge>}
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
@@ -300,7 +300,7 @@ export function UsersCard() {
                             <DropdownMenuItem
                               onSelect={() => setPending({ type: 'reset2fa', user: u })}
                             >
-                              <ShieldOff /> Reset 2FA
+                              <ShieldOff /> Atur ulang verifikasi dua langkah
                             </DropdownMenuItem>
                           )}
                           <DropdownMenuSeparator />
@@ -517,12 +517,12 @@ const PERMISSION_GROUP_LABELS: Record<string, string> = {
   accounts: 'Akun TikTok',
   campaigns: 'Campaign',
   leads: 'Prospek',
-  outreach: 'Outbound',
+  outreach: 'Kirim DM',
   conversations: 'Percakapan',
   ai: 'AI',
-  knowledge: 'Knowledge base',
+  knowledge: 'Info produk',
   integrations: 'Integrasi',
-  analytics: 'Analitik',
+  analytics: 'Reporting',
   settings: 'Pengaturan sistem',
 };
 
@@ -533,7 +533,7 @@ export function RolesCard() {
       <CardHeader>
         <CardTitle>Role & hak akses</CardTitle>
         <CardDescription>
-          Hak akses tiap role (RBAC). Setiap pengguna hanya dapat membuka fitur sesuai role-nya.
+          Hak akses tiap role. Setiap pengguna hanya bisa membuka fitur sesuai role-nya.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 md:grid-cols-2">

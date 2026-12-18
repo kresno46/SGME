@@ -144,13 +144,13 @@ function LabelDialog({
 
 /** Penjelasan status impor riwayat chat dari ponsel pada satu nomor yang tersambung. */
 function historyText(s: WhatsappSessionDto, config: WhatsappConfigDto | undefined) {
-  if (s.historySyncing) return 'Menyinkronkan riwayat chat…';
+  if (s.historySyncing) return 'Memuat riwayat chat…';
   if (s.historyError === 'store_disabled')
-    return 'Riwayat belum bisa disinkronkan: nomor ini ditautkan sebelum penyimpanan riwayat WAHA aktif. Putuskan nomor, Mulai sesi, Atur ulang sesi, lalu scan ulang.';
-  if (s.historyError) return `Sinkronisasi riwayat gagal (${s.historyError}). Akan dicoba lagi.`;
+    return 'Riwayat belum bisa dimuat: nomor ini ditautkan sebelum penyimpanan riwayat diaktifkan. Putuskan nomor, Mulai sesi, Atur ulang sesi, lalu scan ulang QR-nya.';
+  if (s.historyError) return `Riwayat chat gagal dimuat (${s.historyError}). Akan dicoba lagi.`;
   if (s.historySyncedAt)
-    return `Riwayat tersinkron ${formatRelative(s.historySyncedAt)} · ${s.historyChats} chat (${config?.historyDays ?? 30} hari terakhir)`;
-  return 'Menunggu sinkronisasi riwayat chat…';
+    return `Riwayat dimuat ${formatRelative(s.historySyncedAt)} · ${s.historyChats} chat (${config?.historyDays ?? 30} hari terakhir)`;
+  return 'Menunggu riwayat chat dimuat…';
 }
 
 /** Pemakaian harian satu nomor; teks selalu tampil, warna hanya penegas (penuh = merah, ≥80% = kuning). */
@@ -275,7 +275,7 @@ function NumberCard({
                 disabled={busy || syncHistory.isPending || s.historySyncing}
               >
                 {s.historySyncing && <Loader2 className="animate-spin" />}
-                Sinkronkan sekarang
+                Muat riwayat sekarang
               </Button>
             </div>
           )}

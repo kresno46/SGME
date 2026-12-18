@@ -54,7 +54,7 @@ export function ImportDialog({
           <DialogTitle>Import prospek dari CSV</DialogTitle>
           <DialogDescription>
             Hanya untuk data yang diperoleh secara sah — misalnya formulir pendaftaran atau acara.
-            Untuk hasil collector followers, gunakan Ambil followers di Outbound Workstation.
+            Untuk hasil collector followers, gunakan Ambil followers di menu Kirim DM TikTok.
           </DialogDescription>
         </DialogHeader>
         <ImportWizard onDone={() => onOpenChange(false)} />
@@ -127,7 +127,7 @@ function ImportWizard({ onDone }: { onDone: () => void }) {
             ['Dibuat', result.created],
             ['Dilengkapi', result.updated],
             ['Dilewati (duplikat)', result.skipped],
-            ['Diblokir (DNC)', result.blocked],
+            ['Diblokir (daftar larangan)', result.blocked],
             ['Tidak valid', result.invalid],
           ].map(([l, v]) => (
             <div key={l} className="rounded-md border p-2">

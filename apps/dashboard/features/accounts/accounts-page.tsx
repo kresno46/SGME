@@ -322,7 +322,7 @@ export function AccountsPage() {
         description={
           <>
             Akun <strong>@{deleting?.username}</strong> akan dihapus dari SMGE. Akun yang sudah
-            memiliki riwayat percakapan atau tugas outbound tidak dapat dihapus — arsipkan saja.
+            memiliki riwayat percakapan atau tugas kirim DM tidak dapat dihapus — arsipkan saja.
           </>
         }
         onConfirm={async () => {

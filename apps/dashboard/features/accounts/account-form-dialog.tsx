@@ -77,8 +77,8 @@ export function AccountFormDialog({
         <DialogHeader>
           <DialogTitle>{account ? 'Edit akun TikTok' : 'Tambah akun TikTok'}</DialogTitle>
           <DialogDescription>
-            Data diisi manual. Sinkronisasi otomatis tersedia setelah integrasi OAuth resmi TikTok
-            (Fase 4). Password TikTok tidak pernah diminta.
+            Data diisi manual. Pembaruan otomatis baru ada setelah akun disambungkan resmi ke
+            TikTok. Password TikTok tidak pernah diminta.
           </DialogDescription>
         </DialogHeader>
         {/* Form di-mount ulang setiap dialog dibuka sehingga state selalu bersih */}
@@ -193,7 +193,11 @@ function AccountForm({
           />
         </FormField>
 
-        <FormField label="URL profil (wajib)" htmlFor="profileUrl" error={errors.profileUrl?.message}>
+        <FormField
+          label="URL profil (wajib)"
+          htmlFor="profileUrl"
+          error={errors.profileUrl?.message}
+        >
           <Input
             id="profileUrl"
             type="url"

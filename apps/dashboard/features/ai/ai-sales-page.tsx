@@ -23,7 +23,7 @@ export function AiSalesPage() {
 
   const tabs = [
     { value: 'assistant', label: 'Asisten', icon: MessagesSquare, show: true },
-    { value: 'knowledge', label: 'Knowledge Base', icon: BookOpen, show: true },
+    { value: 'knowledge', label: 'Info produk', icon: BookOpen, show: true },
     {
       value: 'usage',
       label: 'Penggunaan & biaya',
@@ -43,21 +43,17 @@ export function AiSalesPage() {
   return (
     <>
       <PageHeader
-        title="AI Sales Agent"
-        description="Asisten AI untuk menjelaskan Solid Mini berdasarkan Knowledge Base resmi. Mode Copilot: AI memberi saran, operator yang memutuskan dan mengirim."
+        title="Asisten AI"
+        description="Asisten AI untuk menjelaskan Solid Mini berdasarkan info produk resmi. AI hanya memberi saran; operator yang memutuskan dan mengirim."
         actions={
           s && (
             <div className="flex flex-wrap gap-2">
               <Badge
                 variant={s.configured ? (s.simulated ? 'simulation' : 'success') : 'secondary'}
               >
-                {s.configured
-                  ? s.simulated
-                    ? 'Simulasi'
-                    : `Aktif · ${s.model}`
-                  : 'Belum dikonfigurasi'}
+                {s.configured ? (s.simulated ? 'Simulasi' : `Aktif · ${s.model}`) : 'Belum diatur'}
               </Badge>
-              <Badge variant="outline">{s.publishedDocuments} dokumen KB terbit</Badge>
+              <Badge variant="outline">{s.publishedDocuments} dokumen info produk terbit</Badge>
             </div>
           )
         }

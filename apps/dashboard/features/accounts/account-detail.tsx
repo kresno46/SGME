@@ -120,7 +120,7 @@ export function AccountDetail({ id }: { id: string }) {
           icon={UserPlus}
           value={formatNumber(a.stats.leads)}
         />
-        <StatCard label="Tugas outbound" icon={Send} value={formatNumber(a.stats.outreachTasks)} />
+        <StatCard label="Tugas kirim DM" icon={Send} value={formatNumber(a.stats.outreachTasks)} />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
@@ -140,7 +140,7 @@ export function AccountDetail({ id }: { id: string }) {
               <dd>
                 <DataSourceBadge source={a.followersSource} />
               </dd>
-              <dt className="text-muted-foreground">Sinkronisasi terakhir</dt>
+              <dt className="text-muted-foreground">Terakhir diperbarui</dt>
               <dd>
                 {a.lastSyncedAt ? formatDateTime(a.lastSyncedAt) : 'Belum pernah (input manual)'}
               </dd>
@@ -154,14 +154,14 @@ export function AccountDetail({ id }: { id: string }) {
 
         <Card>
           <CardHeader className="flex-row items-center justify-between">
-            <CardTitle>Status integrasi API</CardTitle>
+            <CardTitle>Status sambungan ke TikTok</CardTitle>
             <IntegrationBadge status={a.integrationStatus} />
           </CardHeader>
           <CardContent>
             {a.integrations.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                Akun belum terhubung ke API resmi TikTok. Koneksi OAuth akan tersedia di menu
-                Integrasi (Fase 4) setelah aplikasi SMGE memperoleh persetujuan akses dari TikTok.
+                Akun belum tersambung ke TikTok. Penyambungan resmi baru bisa dipakai setelah TikTok
+                menyetujui akses untuk aplikasi ini.
               </p>
             ) : (
               <ul className="grid gap-3">
@@ -177,9 +177,9 @@ export function AccountDetail({ id }: { id: string }) {
                       )}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Sinkron terakhir: {formatDateTime(i.lastSyncAt)}
+                      Terakhir diperbarui: {formatDateTime(i.lastSyncAt)}
                       {i.tokenExpiresAt &&
-                        ` · Token berlaku s.d. ${formatDateTime(i.tokenExpiresAt)}`}
+                        ` · Akses berlaku sampai ${formatDateTime(i.tokenExpiresAt)}`}
                     </p>
                     {i.lastError && <p className="mt-1 text-xs text-destructive">{i.lastError}</p>}
                   </li>
@@ -191,8 +191,8 @@ export function AccountDetail({ id }: { id: string }) {
       </div>
 
       <p className="mt-6 text-xs text-muted-foreground">
-        Grafik performa per akun (prospek, registrasi, aktivasi) akan tersedia setelah modul
-        tracking konversi (Fase 5).
+        Grafik hasil per akun (prospek, pendaftar, pengguna aktif) menyusul setelah data pendaftaran
+        dari Solid Mini tersambung.
       </p>
 
       <AccountFormDialog open={editOpen} onOpenChange={setEditOpen} account={a} />

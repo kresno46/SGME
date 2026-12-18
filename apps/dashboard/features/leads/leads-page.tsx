@@ -128,7 +128,7 @@ function LeadsHeader() {
   return (
     <>
       <PageHeader
-        title="CRM / Prospek"
+        title="Prospek"
         description="Kelola followers dan prospek yang dapat diakses oleh akun kamu."
         actions={
           <>

@@ -60,7 +60,7 @@ export function BrowserDmPanel({ accountId }: { accountId: string }) {
         setNotice(
           result.queued
             ? `${result.queued} tugas masuk antrean. Klik Mulai di extension SMGE DM Sender dari tab Outbound ini.`
-            : 'Tidak ada tugas baru untuk diantrekan. Untuk baris Gagal, periksa chat lalu gunakan Antrekan ulang pada baris tersebut.',
+            : 'Tidak ada tugas baru untuk dimasukkan ke antrean. Untuk baris Gagal, periksa chat lalu gunakan Masukkan ulang ke antrean pada baris tersebut.',
         );
       else if (path === 'cancel')
         setNotice(
@@ -225,13 +225,13 @@ export function BrowserDmPanel({ accountId }: { accountId: string }) {
                   onClick={() => {
                     if (
                       window.confirm(
-                        `Sudah memeriksa chat @${row.username} dan memastikan pesan belum terkirim? Klik OK untuk mengantrekan ulang satu tugas ini.`,
+                        `Sudah memeriksa chat @${row.username} dan memastikan pesan belum terkirim? Klik OK untuk memasukkan ulang tugas ini ke antrean.`,
                       )
                     )
                       void perform(`${row.id}/retry`, { confirmedNotSent: true });
                   }}
                 >
-                  Antrekan ulang
+                  Masukkan ulang ke antrean
                 </Button>
               )}
               {row.status === 'UNVERIFIED' && (

@@ -124,7 +124,7 @@ export function BulkDmDialog({
       setError(
         cause instanceof Error
           ? cause.message
-          : 'Belum berhasil menyiapkan batch. Coba lagi dengan pilihan yang sama.',
+          : 'Belum berhasil menyiapkan kiriman. Coba lagi dengan pilihan yang sama.',
       );
     } finally {
       running.current = false;
@@ -360,7 +360,7 @@ export function BulkDmDialog({
             )}
             <p className="text-xs text-muted-foreground">
               {result.queued
-                ? 'Antrean sudah dibuat. Kamu tidak perlu review satu-satu atau klik antrekan lagi.'
+                ? 'Antrean sudah dibuat. Kamu tidak perlu review satu-satu atau masukkan ke antrean lagi.'
                 : 'Belum ada pesan yang dikirim.'}
             </p>
           </div>

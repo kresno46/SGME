@@ -82,7 +82,7 @@ import { TemplatesTab } from './templates-tab';
 
 const TASK_GROUPS: { value: string; label: string; statuses: OutreachTaskStatus[] }[] = [
   { value: 'action', label: 'Perlu tindakan', statuses: ['DRAFT', 'APPROVED', 'FOLLOW_UP'] },
-  { value: 'review', label: 'Belum diantrekan', statuses: ['WAITING_REVIEW'] },
+  { value: 'review', label: 'Belum masuk antrean', statuses: ['WAITING_REVIEW'] },
   { value: 'sent', label: 'Menunggu balasan', statuses: ['MANUALLY_SENT', 'BROWSER_SENT'] },
   { value: 'replied', label: 'Dibalas', statuses: ['REPLIED'] },
   { value: 'closed', label: 'Ditutup', statuses: ['COMPLETED', 'CANCELLED'] },
@@ -119,7 +119,7 @@ export function OutboundPage() {
   return (
     <>
       <PageHeader
-        title={simple ? 'Kirim DM TikTok' : 'Outbound Workstation'}
+        title="Kirim DM TikTok"
         description={
           simple
             ? 'Ambil followers, pilih pesan, lalu kirim DM.'
@@ -777,7 +777,7 @@ function Tasks({ accountId, onOpen }: { accountId: string; onOpen: (id: string) 
                       {t.channel === 'TIKTOK_DM' &&
                       ['APPROVED', 'WAITING_REVIEW'].includes(t.status) ? (
                         <Badge variant="secondary">
-                          {t.status === 'APPROVED' ? 'Siap dikirim' : 'Belum diantrekan'}
+                          {t.status === 'APPROVED' ? 'Siap dikirim' : 'Belum masuk antrean'}
                         </Badge>
                       ) : (
                         <TaskStatusBadge status={t.status} />

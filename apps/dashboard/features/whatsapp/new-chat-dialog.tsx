@@ -183,14 +183,14 @@ export function NewChatDialog({
                 ))}
               {contacts.data?.available && contacts.data.items.length === 0 && !typedPhone && (
                 <li className="p-4 text-center text-sm text-muted-foreground">
-                  {q ? 'Tidak ada kontak yang cocok.' : 'Belum ada kontak tersinkron.'}
+                  {q ? 'Tidak ada kontak yang cocok.' : 'Belum ada kontak yang dimuat.'}
                 </li>
               )}
               {contacts.data && !contacts.data.available && !typedPhone && (
                 <li className="p-4 text-sm text-muted-foreground">
                   {config?.contactsSync
-                    ? 'Kontak ponsel nomor ini belum tersinkron. Nomor yang tertaut sebelum sinkronisasi kontak diaktifkan perlu dipindai ulang. Ketik nomor lengkap untuk memulai chat.'
-                    : 'Sinkronisasi kontak ponsel belum diaktifkan di server. Ketik nomor lengkap (mis. 0812…) untuk memulai chat.'}
+                    ? 'Kontak ponsel nomor ini belum dimuat. Nomor yang tertaut sebelum pemuatan kontak diaktifkan perlu dipindai ulang. Ketik nomor lengkap untuk memulai chat.'
+                    : 'Pemuatan kontak ponsel belum diaktifkan di server. Ketik nomor lengkap (mis. 0812…) untuk memulai chat.'}
                 </li>
               )}
               {contacts.isError && !typedPhone && (

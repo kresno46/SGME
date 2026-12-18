@@ -174,7 +174,7 @@ export function LeadDetail({ id }: { id: string }) {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem asChild>
                   <Link href="/outbound">
-                    <Send /> Buka Outbound Workstation
+                    <Send /> Buka Kirim DM TikTok
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem variant="destructive" onSelect={() => setDncOpen(true)}>
@@ -315,7 +315,7 @@ export function LeadDetail({ id }: { id: string }) {
 
           <Card>
             <CardHeader>
-              <CardTitle>Tugas outbound</CardTitle>
+              <CardTitle>Tugas kirim DM</CardTitle>
             </CardHeader>
             <CardContent>
               {l.tasks.length === 0 ? (
@@ -353,7 +353,7 @@ export function LeadDetail({ id }: { id: string }) {
         open={dncOpen}
         onOpenChange={setDncOpen}
         title="Tandai jangan dihubungi?"
-        description="Semua izin dicabut, tugas outbound yang belum terkirim dibatalkan, dan kontak dicatat di daftar larangan."
+        description="Semua izin dicabut, tugas kirim DM yang belum terkirim dibatalkan, dan kontak dicatat di daftar larangan."
         confirmLabel="Tandai jangan dihubungi"
         onConfirm={async (reason) => {
           await api.post(`/leads/${id}/do-not-contact`, { reason });
@@ -380,7 +380,7 @@ export function LeadDetail({ id }: { id: string }) {
         onOpenChange={setDeleteOpen}
         destructive
         title="Hapus data pribadi prospek?"
-        description="Nama, kontak, catatan, izin, dan riwayat aktivitas dihapus permanen. Statistik agregat tetap tersimpan tanpa identitas. Tindakan ini tidak dapat dibatalkan."
+        description="Nama, kontak, catatan, izin, dan riwayat aktivitas dihapus permanen. Statistik gabungan tetap tersimpan tanpa identitas. Tindakan ini tidak dapat dibatalkan."
         confirmLabel="Hapus permanen"
         onConfirm={async () => {
           await api.delete(`/leads/${id}`);

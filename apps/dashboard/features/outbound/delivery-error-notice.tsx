@@ -147,8 +147,8 @@ export function DeliveryErrorNotice({
           {uncertain
             ? 'Buka chat TikTok terlebih dahulu. Pilih konfirmasi terkirim atau tidak terkirim pada baris hasil sesuai pemeriksaan Anda. Jangan langsung mengirim ulang.'
             : accountError
-              ? `Login TikTok sebagai ${expected ? `@${expected}` : 'akun pengirim antrean'}. Setelah memastikan pesan belum terkirim, gunakan Antrekan ulang. Mengubah dropdown tidak mengganti pengirim pada tugas lama.`
-              : 'Perbaiki kendala yang tertera dan periksa chat TikTok. Gunakan Antrekan ulang hanya setelah memastikan pesan belum terkirim.'}
+              ? `Login TikTok sebagai ${expected ? `@${expected}` : 'akun pengirim antrean'}. Setelah memastikan pesan belum terkirim, gunakan Masukkan ulang ke antrean. Mengubah dropdown tidak mengganti pengirim pada tugas lama.`
+              : 'Perbaiki kendala yang tertera dan periksa chat TikTok. Gunakan Masukkan ulang ke antrean hanya setelah memastikan pesan belum terkirim.'}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" asChild>

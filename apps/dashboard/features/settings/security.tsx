@@ -161,10 +161,8 @@ export function TwoFactorCard() {
     <Card>
       <CardHeader className="flex-row items-start justify-between gap-4">
         <div className="space-y-1.5">
-          <CardTitle>Autentikasi dua faktor (2FA)</CardTitle>
-          <CardDescription>
-            Lapisan keamanan tambahan menggunakan aplikasi authenticator (TOTP).
-          </CardDescription>
+          <CardTitle>Verifikasi dua langkah</CardTitle>
+          <CardDescription>Lapisan keamanan tambahan lewat aplikasi authenticator.</CardDescription>
         </div>
         {user.twoFactorEnabled ? (
           <Badge variant="success">
@@ -180,7 +178,7 @@ export function TwoFactorCard() {
         {user.twoFactorEnabled ? (
           <form onSubmit={onDisable} className="grid gap-4 sm:max-w-sm" noValidate>
             <p className="text-sm text-muted-foreground">
-              Untuk menonaktifkan 2FA, masukkan password dan kode saat ini.
+              Untuk menonaktifkan verifikasi dua langkah, masukkan password dan kode saat ini.
             </p>
             <FormField
               label="Password"
@@ -207,7 +205,7 @@ export function TwoFactorCard() {
                 variant="destructive"
                 disabled={disableForm.formState.isSubmitting}
               >
-                Nonaktifkan 2FA
+                Nonaktifkan verifikasi dua langkah
               </Button>
             </div>
           </form>
@@ -216,7 +214,7 @@ export function TwoFactorCard() {
             {/* eslint-disable-next-line @next/next/no-img-element -- data URL QR code */}
             <img
               src={setup.qrCodeDataUrl}
-              alt="QR code 2FA"
+              alt="Kode QR verifikasi dua langkah"
               className="size-44 rounded-md border bg-white p-2"
             />
             <form onSubmit={onEnable} className="grid content-start gap-4" noValidate>
@@ -245,7 +243,7 @@ export function TwoFactorCard() {
               </FormField>
               <div className="flex gap-2">
                 <Button type="submit" disabled={enableForm.formState.isSubmitting}>
-                  Aktifkan 2FA
+                  Aktifkan verifikasi dua langkah
                 </Button>
                 <Button type="button" variant="ghost" onClick={() => setSetup(null)}>
                   Batal
@@ -256,7 +254,7 @@ export function TwoFactorCard() {
         ) : (
           <Button onClick={() => start.mutate()} disabled={start.isPending}>
             {start.isPending && <Loader2 className="animate-spin" />}
-            Siapkan 2FA
+            Siapkan verifikasi dua langkah
           </Button>
         )}
       </CardContent>
