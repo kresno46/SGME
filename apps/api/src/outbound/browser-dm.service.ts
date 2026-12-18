@@ -328,7 +328,7 @@ export class BrowserDmService {
               attemptId: null,
               startedAt: null,
               completedAt: null,
-              detail: 'Follow-up disetujui dan diantrekan.',
+              detail: 'Follow-up disetujui dan masuk antrean.',
             },
           });
         } else await tx.browserDmDelivery.create({ data: { ...data, taskId: task.id } });
@@ -618,7 +618,7 @@ export class BrowserDmService {
       const current = await tx.browserDmDelivery.findUniqueOrThrow({ where: { id } });
       if (current.status !== 'FAILED')
         throw new ConflictException(
-          'Hanya pengiriman gagal yang sudah diperiksa dapat diantrekan ulang.',
+          'Hanya pengiriman gagal yang sudah diperiksa dapat dimasukkan ulang ke antrean.',
         );
       const task = await this.eligible(tx, current.taskId);
       await tx.browserDmDelivery.update({
@@ -632,7 +632,7 @@ export class BrowserDmService {
           username: task.lead.tiktokUsernameNormalized!,
           senderUsername: task.tiktokAccount.username,
           message: task.finalMessage!,
-          detail: 'Diantrekan ulang setelah operator memastikan pesan belum terkirim.',
+          detail: 'Dimasukkan ulang ke antrean setelah operator memastikan pesan belum terkirim.',
         },
       });
       await tx.auditLog.create({

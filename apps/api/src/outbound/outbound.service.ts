@@ -75,7 +75,7 @@ export class OutboundService {
     const account = await this.prisma.tikTokAccount.findFirst({ where: { id, ...ownerScope() } });
     if (!account) throw new NotFoundException('Akun TikTok tidak ditemukan');
     if (account.lane !== 'OUTBOUND') {
-      throw new BadRequestException('Outbound Workstation hanya untuk akun Jalur B (Outbound)');
+      throw new BadRequestException('Menu Kirim DM TikTok hanya untuk akun Jalur B (Outbound)');
     }
     return account;
   }

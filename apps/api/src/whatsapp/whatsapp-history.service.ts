@@ -99,14 +99,14 @@ export class WhatsappHistoryService implements OnApplicationBootstrap, OnModuleD
   /** Permintaan manual dari pemilik nomor; berjalan di latar belakang. */
   async request(user: RequestUser, sessionId: string) {
     if (!this.gateway || !env().WAHA_HISTORY_SYNC)
-      throw new ServiceUnavailableException('Sinkronisasi riwayat belum diaktifkan di server ini.');
+      throw new ServiceUnavailableException('Pemuatan riwayat belum diaktifkan di server ini.');
     const row = await this.prisma.wahaSession.findFirst({
       where: { id: sessionId, userId: user.id, deletedAt: null },
     });
     if (!row) throw new NotFoundException('Nomor WhatsApp tidak ditemukan.');
     if (row.lastStatus !== 'WORKING')
       throw new ConflictException(
-        'Nomor belum tersambung. Sinkronisasi hanya untuk nomor yang tersambung.',
+        'Nomor belum tersambung. Riwayat hanya bisa dimuat untuk nomor yang tersambung.',
       );
     const leased =
       row.historySyncStartedAt && Date.now() - row.historySyncStartedAt.getTime() < LEASE_MS;

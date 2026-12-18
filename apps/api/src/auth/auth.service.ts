@@ -328,7 +328,7 @@ export class AuthService {
   // ------------------------------------------------------------------ 2FA
 
   async setupTwoFactor(user: RequestUser) {
-    if (user.twoFactorEnabled) throw new BadRequestException('Autentikasi dua faktor sudah aktif');
+    if (user.twoFactorEnabled) throw new BadRequestException('Verifikasi dua langkah sudah aktif');
     const setup = await this.twoFactor.createSetup(user.email);
     await this.prisma.user.update({
       where: { id: user.id },
@@ -344,7 +344,7 @@ export class AuthService {
   async enableTwoFactor(user: RequestUser, code: string, meta: RequestMeta) {
     const record = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     if (record.twoFactorEnabled)
-      throw new BadRequestException('Autentikasi dua faktor sudah aktif');
+      throw new BadRequestException('Verifikasi dua langkah sudah aktif');
     if (!this.twoFactor.verify(record.twoFactorSecret, code)) {
       throw new BadRequestException({
         statusCode: 400,
@@ -366,7 +366,7 @@ export class AuthService {
   async disableTwoFactor(user: RequestUser, password: string, code: string, meta: RequestMeta) {
     const record = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     if (!record.twoFactorEnabled)
-      throw new BadRequestException('Autentikasi dua faktor belum aktif');
+      throw new BadRequestException('Verifikasi dua langkah belum aktif');
     const okPassword = await this.passwords.verify(record.passwordHash, password);
     if (!okPassword || !this.twoFactor.verify(record.twoFactorSecret, code)) {
       throw new BadRequestException('Password atau kode verifikasi salah');
