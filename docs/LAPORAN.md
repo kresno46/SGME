@@ -1,11 +1,32 @@
 # Laporan untuk atasan
 
-Halaman **Laporan** (`/reports`, khusus Super Admin) merangkum WhatsApp semua staf. Sumber datanya hanya chat yang
+Menu **Reporting** (khusus Super Admin) punya empat bagian:
+
+- **WhatsApp** (`/reports`): laporan chat semua staf.
+- **Prospek** (`/reports/leads`): prospek, sumbernya, funnel konversi, biaya, dan campaign. Prospek yang diinput manual tanpa akun TikTok dan tanpa campaign ikut dihitung, kecuali pada tabel Performa outreach dan pembagi Biaya per lead. Prospek yang sudah dihapus tidak dihitung.
+- **TikTok** (`/reports/tiktok`): akun, produktivitas operator, dan hasil tugas DM yang dibuat pada periode. Terkirim lewat browser dan terkirim menurut operator dibedakan dari catatan kirim pertama tiap tugas.
+- **Aturan & izin** (`/reports/compliance`, `GET /reports/compliance?from=&to=`): daftar larangan kontak, pesan WhatsApp ke nomor yang saat itu sudah di daftar larangan (belum tentu pelanggaran), klaim terlarang di pesan staf, DM yang belum terverifikasi, dan cakupan izin prospek. Dihitung saat dibuka, tanpa AI.
+
+### Filter dan daftar di balik angka
+
+- Keempat bagian punya filter periode (7/30/90 hari atau tanggal bebas, WIB, kedua ujung ikut) dan filter staf. TikTok
+  punya filter akun tambahan. Rentang terpanjang 92 hari untuk WhatsApp dan Aturan & izin, satu tahun untuk Prospek dan TikTok.
+- Filter staf memakai pemilik data (nomor WhatsApp, prospek, tugas). Yang tidak bisa dipisah per staf tidak ikut
+  tersaring: pengunjung, registrasi terverifikasi, dan biaya disembunyikan di Prospek; daftar larangan di Aturan & izin tetap
+  angka semua staf. Patokan rata-rata mingguan di WhatsApp tidak ditampilkan saat satu staf dipilih.
+- Angka bergaris bawah titik-titik bisa diklik dan membuka daftarnya (maks. 200 baris), lewat
+  `GET /analytics/report/detail`, `/reports/compliance/detail`, atau `/reports/live/detail` dengan filter yang sama plus
+  `metric`. Angka dan daftarnya dihitung dengan fungsi filter yang sama; kalau menambah angka yang bisa diklik, tambahkan
+  juga ke tes e2e yang membandingkan keduanya.
+- Di WhatsApp hanya tab Langsung yang bisa diklik. Laporan tersimpan adalah snapshot, jadi daftar yang dihitung sekarang
+  tidak akan cocok dengan angkanya.
+
+Dokumen ini menjelaskan bagian WhatsApp, yang merangkum WhatsApp semua staf. Sumber datanya hanya chat yang
 tersimpan, jadi tidak ada yang perlu diisi staf.
 
 ## Kapan dibuat
 
-- Otomatis: Senin 06.00 WIB ke atas, untuk Senin–Minggu minggu lalu. Bila server mati saat itu, dibuat begitu hidup lagi.
+- Otomatis (selalu tanpa AI): Senin 06.00 WIB ke atas, untuk Senin–Minggu minggu lalu. Bila server mati saat itu, dibuat begitu hidup lagi.
 - Manual: pilih rentang tanggal (maks. 92 hari) lalu **Buat laporan**.
 
 Penjadwalnya timer di **proses API** (tiap menit), seperti kirim terjadwal. Worker tidak diperlukan.
@@ -30,9 +51,32 @@ Definisi:
   berhenti, menolak, atau bukan prospek.
 - **Median waktu balas:** dari pesan pelanggan pertama yang menunggu sampai balasan berikutnya, jam dinding (malam dan
   hari libur ikut dihitung).
+- **Kirim terjadwal bukan balasan:** pesan dari kirim terjadwal tetap terhitung sebagai pesan keluar, tetapi tidak
+  mengeluarkan chat dari Belum dibalas dan tidak menutup hitungan waktu balas.
 - Satu pelanggan pada satu staf dihitung satu chat walau nomornya ditautkan ulang atau staf memakai beberapa nomor. Chat dari nomor yang sudah
   dihapus dari tampilan tetap dihitung dan ditandai "(arsip)".
 - Laporan untuk periode lama memakai tahap pelanggan **terkini**, bukan tahap pada periode itu.
+
+## Angka di teks AI
+
+Di ringkasan AI dan jawaban "Tanya AI", model tidak mengetik angka. Ia menulis ID dari katalog, dan kode yang
+menuliskan angkanya beserta labelnya (`apps/api/src/reports/narrative-check.ts`):
+
+```
+model menulis : Ada [[tim.belum_dibalas]].
+yang tampil   : Ada 1 chat menunggu balasan staf lebih dari 24 jam (tim).
+```
+
+- Katalog (`buildCatalog`) memuat angka tim, periode sebelumnya, perubahannya, tiap staf, tahap, keberatan, dan nada
+  pelanggan. Kalau AI perlu boleh menyebut angka baru, tambahkan ID di situ dengan label yang menyebut metriknya.
+- Kalimat ditolak bila: ada angka yang diketik langsung (walaupun angkanya benar), ID-nya tidak ada di katalog, atau ID
+  milik satu staf dipakai di kalimat yang bukan tentang staf itu.
+- Pengecualian: batas definisi (`24 jam`, `3 hari`, `7 hari`, `1 jam`), judul langkah dan "Perlu diputuskan" (isinya saran),
+  dan angka yang dikutip dari ucapan pelanggan di bagian Suara pelanggan.
+- Bila ada yang ditolak, AI diminta menulis ulang sekali (satu panggilan tambahan, ikut tercatat di biaya). Yang masih
+  ditolak dibuang per kalimat; jumlahnya tampil di bawah ringkasan dan di log server.
+- Yang **tidak** tertangkap: angka yang ditulis dengan kata, dan kesimpulan yang keliru dari angka yang benar. Laporan
+  yang dibuat sebelum fitur ini tidak ditulis ulang.
 
 ## Jangkauan nomor
 
@@ -107,9 +151,9 @@ persetujuan atasan/legal (UU PDP).
 
 Perlu `OPENAI_API_KEY`. Setelah deploy: `pnpm db:deploy` (migrasi `20261214090000_reports`) lalu restart API.
 
-## Corong dan prospek dingin
+## Perjalanan pelanggan dan calon pelanggan yang lama diam
 
-- **Corong**: pelanggan aktif pada periode, dihitung sampai tahap terjauh yang pernah dicapai (Baru → Bertanya →
+- **Perjalanan pelanggan**: pelanggan aktif pada periode, dihitung sampai tahap terjauh yang pernah dicapai (Baru → Bertanya →
   Tertarik → Mempertimbangkan → Siap daftar). Menolak tetap terhitung sampai tahap yang pernah dicapai; bukan prospek
   tidak dihitung. Tahap selain Baru berasal dari analisis AI.
 - **Lama di tahap**: riwayat baru dicatat sejak fitur ini ada, dan tahap dibaca saat laporan disusun. Jadi ketelitiannya
@@ -119,11 +163,11 @@ Perlu `OPENAI_API_KEY`. Setelah deploy: `pnpm db:deploy` (migrasi `2026121409000
 
 ## Biaya
 
-Halaman **Biaya laporan** (`/reports/costs`, tombol di kanan atas halaman Laporan) menunjukkan token dan biaya AI per
+Halaman **Biaya laporan** (`/reports/costs`, tombol di kanan atas halaman Reporting) menunjukkan token dan biaya AI per
 laporan, bulan berjalan, dan sejak awal. Angka diambil dari riwayat pemakaian AI (jenis `CHAT_INSIGHT` dan
 `SALES_REPORT`); percobaan yang dibuat ulang ikut dijumlah.
 
-- Harga per 1 juta token diisi di **AI Sales Agent → Pengaturan AI**. Selama kosong, biaya tercatat $0, halaman
+- Harga per 1 juta token diisi di **Asisten AI → Pengaturan AI**. Selama kosong, biaya tercatat $0, halaman
   menulis "Belum bisa dihitung", dan batas biaya bulanan tidak berlaku.
 - Pemakaian yang terjadi sebelum harga diisi dihitung dengan harga sekarang dan diberi tanda "perkiraan".
 - Satuannya dolar AS. Tagihan resmi tetap yang ada di akun penyedia AI.
@@ -136,7 +180,7 @@ Dua saklar mengatur AI di laporan:
 - **Server:** `REPORTS_AI_ENABLED` (default `false`). Selama `false`, pembuatan laporan tidak memanggil AI sama sekali, walau saklar "AI membaca isi chat" di halaman Laporan menyala. Setel `true` dan restart API supaya laporan yang dibuat boleh memakai AI.
 - **Tampilan:** `HIDE_REPORT_AI` di `apps/dashboard/lib/feature-flags.ts`. `true` menyembunyikan semua bagian AI di halaman (ringkasan, tahap pelanggan, keberatan, "berminat", kotak AI, dan tombol Buat laporan); `false` menampilkannya.
 
-Laporan langsung (di bawah) selalu tanpa AI. Bagian AI hanya terisi pada laporan tersimpan yang dibuat dengan kotak AI menyala, lewat tombol Buat laporan atau laporan mingguan Senin 06.00.
+Laporan langsung (di bawah) selalu tanpa AI. AI hanya jalan saat tombol **Buat laporan dengan AI** diklik (tombol berlabel begitu bila kedua saklar menyala dan kunci API terisi). Laporan mingguan Senin 06.00 tidak pernah memanggil AI; untuk minggu itu dengan AI, buat laporan manual dengan tanggal yang sama.
 
 ### Membedakan laporan dengan AI dan tanpa AI
 
@@ -148,13 +192,13 @@ Halaman Laporan punya dua tab:
 Penandanya:
 
 - Pilihan laporan menyebut `dengan AI` atau `tanpa AI`, dan banner di atas laporan memakai badge "Dengan AI" atau "Tanpa AI".
-- Pada laporan dengan AI, bagian dari AI diberi bingkai putus-putus dan badge "Ditulis AI" (ringkasan) atau "Dibaca AI" (corong, pelanggan prioritas, keberatan, tahap). Kolom dan kalimat "Berminat (AI)" juga hanya ada di sini.
+- Pada laporan dengan AI, bagian dari AI diberi bingkai putus-putus dan badge "Ditulis AI" (ringkasan) atau "Dibaca AI" (perjalanan pelanggan, pelanggan prioritas, alasan pelanggan ragu, tahap). Kolom dan kalimat "Berminat (AI)" juga hanya ada di sini.
 - Bagian lain dikelompokkan di bawah "Angka dari data chat" (dihitung kode); bagian AI di bawah "Analisis AI dari isi chat".
 - Bila AI dinyalakan tetapi gagal, laporan tetap berstatus tanpa AI dan catatan kegagalannya tampil di atas.
 
 ## Laporan langsung
 
-Halaman Laporan membuka laporan langsung: tidak ada tombol "Buat laporan". Server menghitung angkanya saat halaman dibuka (`GET /reports/live?from=&to=`), dari data chat terkini, tanpa AI dan tanpa menyimpan apa pun. Bawaannya 7 hari terakhir (hari ini ikut) dibanding 7 hari sebelumnya; tanggal bisa diganti, dan halaman menyegarkan diri tiap menit. Unduh CSV untuk laporan langsung lewat `GET /reports/live/export?from=&to=`.
+Bagian WhatsApp membuka laporan langsung: tidak ada tombol "Buat laporan". Server menghitung angkanya saat halaman dibuka (`GET /reports/live?from=&to=`), dari data chat terkini, tanpa AI dan tanpa menyimpan apa pun. Bawaannya 7 hari terakhir (hari ini ikut) dibanding 7 hari sebelumnya; tanggal bisa diganti, dan halaman menyegarkan diri tiap menit. Unduh CSV untuk laporan langsung lewat `GET /reports/live/export?from=&to=`.
 
 Laporan tersimpan (mingguan Senin 06.00 WIB dan yang manual) tetap ada di pilihan "Laporan yang ditampilkan" dan menjadi sumber grafik tren. Tiap permintaan langsung membaca seluruh pesan periode itu ke memori, jadi cukup untuk puluhan ribu pesan; bila data membesar, hitung di SQL atau simpan hasilnya sebentar.
 
