@@ -6,6 +6,7 @@ import {
   History,
   Loader2,
   LogOut,
+  MessageCircle,
   Pencil,
   Play,
   Plus,
@@ -15,6 +16,7 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { formatRelative } from '@/lib/utils';
 import { ConfirmDialog, EmptyState } from '@/components/common';
@@ -324,6 +326,13 @@ function NumberCard({
           )}
 
           <div className="flex flex-wrap gap-2">
+            {linked && (
+              <Button asChild>
+                <Link href="/whatsapp?tab=chat">
+                  <MessageCircle /> Buka chat
+                </Link>
+              </Button>
+            )}
             {canStart && (
               <Button onClick={() => start.mutate(s.id)} disabled={busy}>
                 {start.isPending ? <Loader2 className="animate-spin" /> : <Play />}
@@ -331,9 +340,9 @@ function NumberCard({
               </Button>
             )}
             {(waitingQr || linked) && (
-              <Button variant="outline" onClick={() => stop.mutate(s.id)} disabled={busy}>
+              <Button variant="ghost" onClick={() => stop.mutate(s.id)} disabled={busy}>
                 {stop.isPending ? <Loader2 className="animate-spin" /> : <Power />}
-                Hentikan sesi
+                Hentikan sementara
               </Button>
             )}
             {(linked || stuckLinked) && (
@@ -450,8 +459,8 @@ export function NumbersPanel() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          {list.length} dari {max} nomor dipakai. Chat tiap nomor hanya terlihat oleh Anda dan Super
-          Admin, dan balasan selalu keluar dari nomor tempat chat itu berada.
+          {list.length} dari {max} nomor dipakai. Chat nomor Anda hanya terlihat oleh Anda dan Super
+          Admin.
         </p>
         <div className="flex gap-2">
           <Button
@@ -476,7 +485,7 @@ export function NumbersPanel() {
           <EmptyState
             icon={Smartphone}
             title="Belum ada nomor WhatsApp"
-            description="Tambahkan nomor, beri nama, lalu pindai QR dari WhatsApp di ponsel. Gunakan nomor khusus, bukan nomor utama."
+            description="Mulai dari sini: (1) Tambah nomor dan beri nama. (2) Pindai QR dengan WhatsApp di ponsel (menu Perangkat tertaut). (3) Setelah terhubung, buka tab Chat. Gunakan nomor khusus, bukan nomor utama."
             action={
               <Button onClick={() => setAdding(true)}>
                 <Plus /> Tambah nomor

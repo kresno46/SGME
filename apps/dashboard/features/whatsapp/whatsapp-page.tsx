@@ -25,13 +25,14 @@ export function WhatsappPage() {
   const params = useSearchParams();
   const requested = params.get('tab');
   const broadcastEnabled = config.data?.broadcast.enabled ?? false;
+  const noNumber = sessions.isSuccess && sessions.data.length === 0;
   const tab =
     TABS.find(
       (t) =>
         t === requested &&
         (t !== 'admin' || isSuperAdmin) &&
         (t !== 'broadcast' || broadcastEnabled),
-    ) ?? 'chat';
+    ) ?? (noNumber ? 'numbers' : 'chat');
   const setTab = (value: string) => {
     const next = new URLSearchParams(params.toString());
     next.set('tab', value);
@@ -92,7 +93,7 @@ export function WhatsappPage() {
             </TabsTrigger>
           )}
           <TabsTrigger value="optouts">
-            <UserX /> Berhenti dihubungi
+            <UserX /> Permintaan berhenti
           </TabsTrigger>
           {isSuperAdmin && (
             <TabsTrigger value="admin">

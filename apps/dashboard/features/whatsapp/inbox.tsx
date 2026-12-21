@@ -22,8 +22,10 @@ import {
   Paperclip,
   Search,
   Send,
+  Smartphone,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -512,20 +514,19 @@ export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Cari nama, nomor, atau pesan"
+                placeholder="Cari chat"
                 aria-label="Cari chat"
                 className="pl-8"
               />
             </div>
             <Button
               variant="outline"
-              size="icon"
-              title="Chat baru"
+              title="Mulai chat baru ke nomor atau kontak"
               aria-label="Chat baru"
               disabled={!sessionLinked}
               onClick={() => setNewChatOpen(true)}
             >
-              <MessageSquarePlus />
+              <MessageSquarePlus /> Chat baru
             </Button>
           </div>
           {mySessions.length > 1 && (
@@ -672,8 +673,21 @@ export function Inbox({ sessionLinked }: { sessionLinked: boolean }) {
         ) : (
           <EmptyState
             icon={MessageCircle}
-            title="Pilih chat"
-            description="Pilih percakapan di kiri untuk membaca dan membalas."
+            title={sessionLinked ? 'Pilih chat' : 'Nomor belum tersambung'}
+            description={
+              sessionLinked
+                ? 'Pilih percakapan di kiri untuk membaca dan membalas, atau tekan "Chat baru" untuk menghubungi nomor lain.'
+                : 'Hubungkan nomor WhatsApp dulu supaya chat bisa masuk dan Anda bisa membalas.'
+            }
+            action={
+              sessionLinked ? undefined : (
+                <Button asChild>
+                  <Link href="/whatsapp?tab=numbers">
+                    <Smartphone /> Hubungkan nomor
+                  </Link>
+                </Button>
+              )
+            }
             className="h-full"
           />
         )}

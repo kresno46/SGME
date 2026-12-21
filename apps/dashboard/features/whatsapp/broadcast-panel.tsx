@@ -965,10 +965,10 @@ export function BroadcastPanel() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Kirim satu pesan ke daftar kecil orang yang Anda kenal, bertahap dengan jeda acak (maks.{' '}
-          {cfg?.maxRecipients ?? 50} penerima, {cfg?.perDay ?? 30} pesan per nomor per hari). Bukan
-          untuk nomor yang belum pernah berinteraksi: WhatsApp dapat memblokir nomor yang mengirim
-          pesan massal.
+          Kirim satu pesan ke daftar kecil orang yang sudah Anda kenal. Pesan keluar bertahap dengan
+          jeda acak. Batas: {cfg?.maxRecipients ?? 50} penerima per kiriman dan {cfg?.perDay ?? 30}{' '}
+          pesan per nomor per hari. Jangan dipakai untuk nomor asing: WhatsApp bisa memblokir nomor
+          yang mengirim pesan massal.
         </p>
         <Button onClick={() => setCreating(true)} disabled={!canCreate}>
           <Plus /> Kirim terjadwal baru

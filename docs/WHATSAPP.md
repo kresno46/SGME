@@ -51,13 +51,13 @@ contoh. Daftar lengkap variabel (batas kirim, jeda, batas sesi) ada di `.env.exa
 
 ## Pemakaian
 
-1. **WhatsApp → Nomor saya → Tambah nomor.** Beri nama (mis. "CS 1"). SMGE membuat sesi di WAHA, memasang webhook
+1. **WhatsApp → Nomor saya → Tambah nomor.** (Pengguna yang belum punya nomor langsung dibawa ke tab ini.) Beri nama (mis. "CS 1"). SMGE membuat sesi di WAHA, memasang webhook
    bertanda tangan, lalu menampilkan QR di kartu nomor itu. Pindai dari WhatsApp di ponsel (Perangkat tertaut).
    Ulangi untuk nomor berikutnya sampai batas.
 2. Pesan masuk muncul di tab **Chat**. Bila Anda punya lebih dari satu nomor, tersedia filter nomor dan setiap chat
    diberi nama nomornya. **Balasan selalu keluar dari nomor tempat chat itu berada**; tidak ada pemilih "kirim dari".
    Pelanggan yang sama yang menulis ke dua nomor menjadi dua chat terpisah.
-3. Di tiap kartu nomor: **Hentikan sesi**, **Putuskan nomor**, **Atur ulang sesi** (hanya untuk sesi macet; ditolak bila
+3. Di tiap kartu nomor: **Buka chat**, **Hentikan sementara** (dulu "Hentikan sesi"), **Putuskan nomor**, **Atur ulang sesi** (hanya untuk sesi macet; ditolak bila
    nomor masih tersambung; tombol **Putuskan nomor** juga muncul untuk sesi mati yang nomornya masih tertaut di WAHA), ganti nama, dan **Hapus nomor**. Hapus hanya bila nomor belum tersambung **dan tidak punya
    chat**. Nomor yang punya chat memakai **Hapus nomor dan chat**
    (konfirmasi eksplisit, `DELETE /whatsapp/sessions/:id?withChats=true`). Tetap ditolak bila nomor masih tersambung.
@@ -65,7 +65,7 @@ contoh. Daftar lengkap variabel (batas kirim, jeda, batas sesi) ada di `.env.exa
    riwayat kirim terjadwalnya tetap di database untuk CRM. Kirim terjadwal yang belum selesai dibatalkan (isi berkas
    lampirannya dibuang, seperti pembatalan biasa). Sesi di WAHA dihapus. Query CRM yang membaca tabel ini perlu
    memutuskan sendiri apakah menyertakan baris `deleted_at`. Belum ada jalur untuk memulihkan atau memusnahkan arsip.
-4. **Chat baru** (ikon di samping kolom pencarian): ketik nama kontak atau nomor lengkap (0812…, +62812…, dan 62812…
+4. **Chat baru** (tombol di samping kolom pencarian): ketik nama kontak atau nomor lengkap (0812…, +62812…, dan 62812…
    sama saja), lalu pilih. Lihat bagian _Memulai chat duluan_ di bawah.
    **Nomor staf dicatat** di `waha_sessions.own_phone` begitu tersambung dan tetap ada setelah diputus atau dihapus,
    supaya CRM tahu tiap chat lewat nomor mana. Slot yang sudah berisi chat **terkunci ke nomor itu**: dipindai dengan
@@ -329,7 +329,7 @@ Platform resmi (template disetujui Meta, wajib opt-in), yang belum diintegrasika
     ternyata ingin lanjut atau "stop" itu salah paham.
   - Entri tercatat atas nama pemilik nomor yang menerima pesan, dengan alasan "Meminta berhenti lewat WhatsApp".
     Audit `dnc.added_by_opt_out` mencatat jumlah prospek terdampak, tanpa nomor.
-  - Tab **Berhenti dihubungi** di halaman WhatsApp mendaftar nomor yang menolak, dengan cara menolaknya ("Membalas 2",
+  - Tab **Permintaan berhenti** (dulu "Berhenti dihubungi") di halaman WhatsApp mendaftar nomor yang menolak, dengan cara menolaknya ("Membalas 2",
     "Mengetik stop"; entri lama tanpa keterangan tampil "Meminta berhenti"), sejak kapan, dan sudah berapa lama. Larangan
     **tidak punya batas waktu** ("Selamanya"), jadi tidak ada hitungan mundur. Pengguna biasa hanya melihat nomor yang
     menolak lewat nomornya sendiri; Super Admin melihat semua. Paling banyak 200 terbaru.
