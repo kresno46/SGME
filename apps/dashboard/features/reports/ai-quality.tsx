@@ -63,7 +63,7 @@ export function Rating({ chatId }: { chatId: string }) {
 }
 
 const EXAMPLES = [
-  'Siapa yang paling perlu dikejar sekarang?',
+  'Siapa yang paling perlu dihubungi lagi sekarang?',
   'Kenapa tingkat balas berubah dibanding sebelumnya?',
   'Staf mana yang perlu dibantu?',
 ];

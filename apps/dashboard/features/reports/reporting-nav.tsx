@@ -24,7 +24,7 @@ export function ReportingNav() {
             href={t.href}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              '-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-sm font-medium transition-colors sm:px-4',
+              '-mb-px inline-flex min-h-11 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors sm:px-4',
               active
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',

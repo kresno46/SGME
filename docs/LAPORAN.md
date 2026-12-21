@@ -18,7 +18,7 @@ Menu **Reporting** (khusus Super Admin) punya empat bagian:
   `GET /analytics/report/detail`, `/reports/compliance/detail`, atau `/reports/live/detail` dengan filter yang sama plus
   `metric`. Angka dan daftarnya dihitung dengan fungsi filter yang sama; kalau menambah angka yang bisa diklik, tambahkan
   juga ke tes e2e yang membandingkan keduanya.
-- Di WhatsApp hanya tab Langsung yang bisa diklik. Laporan tersimpan adalah snapshot, jadi daftar yang dihitung sekarang
+- Di WhatsApp hanya tab Angka terbaru yang bisa diklik. Laporan tersimpan adalah snapshot, jadi daftar yang dihitung sekarang
   tidak akan cocok dengan angkanya.
 
 Dokumen ini menjelaskan bagian WhatsApp, yang merangkum WhatsApp semua staf. Sumber datanya hanya chat yang
@@ -35,15 +35,15 @@ Penjadwalnya timer di **proses API** (tiap menit), seperti kirim terjadwal. Work
 
 Angka dihitung kode (`apps/api/src/reports/report-metrics.ts`); AI tidak pernah menghasilkan angka yang ditampilkan.
 
-| Bagian                                                                           | Sumber                           |
-| -------------------------------------------------------------------------------- | -------------------------------- |
-| Chat aktif/baru, pesan masuk/keluar, belum dibalas, median waktu balas, per staf | Kode                             |
-| Minta berhenti, kirim terjadwal terkirim/gagal                                   | Kode                             |
-| Jangkauan nomor: dihubungi, membalas dalam 3 hari, tanpa WhatsApp, dilewati      | Kode                             |
-| Kecepatan membalas, tindak lanjut, tingkat balas per kirim terjadwal             | Kode                             |
-| Pesan staf berisi klaim terlarang (mis. janji profit)                            | Kode (`detectProhibitedClaims`)  |
-| Tahap pelanggan, keberatan, pelanggan prioritas                                  | AI per chat                      |
-| Ringkasan dan langkah berikutnya                                                 | AI dari angka dan hasil per chat |
+| Bagian                                                                              | Sumber                           |
+| ----------------------------------------------------------------------------------- | -------------------------------- |
+| Chat aktif/baru, pesan masuk/keluar, belum dibalas, median waktu balas, per staf    | Kode                             |
+| Minta berhenti, kirim terjadwal terkirim/gagal                                      | Kode                             |
+| Hasil menghubungi nomor: dihubungi, membalas dalam 3 hari, tanpa WhatsApp, dilewati | Kode                             |
+| Kecepatan membalas, tindak lanjut, tingkat balas per kirim terjadwal                | Kode                             |
+| Pesan staf berisi klaim terlarang (mis. janji profit)                               | Kode (`detectProhibitedClaims`)  |
+| Tahap pelanggan, keberatan, pelanggan prioritas                                     | AI per chat                      |
+| Ringkasan dan langkah berikutnya                                                    | AI dari angka dan hasil per chat |
 
 Definisi:
 
@@ -78,9 +78,9 @@ yang tampil   : Ada 1 chat menunggu balasan staf lebih dari 24 jam (tim).
 - Yang **tidak** tertangkap: angka yang ditulis dengan kata, dan kesimpulan yang keliru dari angka yang benar. Laporan
   yang dibuat sebelum fitur ini tidak ditulis ulang.
 
-## Jangkauan nomor
+## Hasil menghubungi nomor
 
-Bagian "Jangkauan nomor" menjawab: dari nomor yang dihubungi staf, berapa yang membalas. Seluruhnya hitungan kode;
+Bagian "Hasil menghubungi nomor" menjawab: dari nomor yang dihubungi staf, berapa yang membalas. Seluruhnya hitungan kode;
 hanya kolom "Berminat (AI)" memakai hasil analisis chat dan kosong bila analisis belum dinyalakan.
 
 - **Dihubungi:** satu nomor per staf yang pesan pertamanya (yang terkirim) dikirim staf pada periode, lewat chat baru,
@@ -97,7 +97,7 @@ hanya kolom "Berminat (AI)" memakai hasil analisis chat dan kosong bila analisis
 - **Tanpa WhatsApp:** nomor yang dicek (Cek nomor, chat baru, atau kirim terjadwal) pada periode dan tidak terdaftar.
   Disimpan satu baris per (staf, nomor); mengecek ulang menimpa hasil lama, jadi angka periode lama bisa berubah bila
   nomornya dicek lagi. Nomor yang tidak pernah dicek tidak terhitung.
-- **Dilewati/gagal:** penerima kirim terjadwal yang dilewati karena daftar larangan atau permintaan berhenti, dan yang
+- **Tidak terkirim (dilewati/gagal):** penerima kirim terjadwal yang dilewati karena daftar larangan atau permintaan berhenti, dan yang
   gagal terkirim selain tanpa WhatsApp. Pembatalan manual tidak dihitung.
 - **Berminat (AI):** dari yang membalas dan sudah dibaca AI, berapa yang tahapnya Tertarik, Mempertimbangkan, atau Siap
   daftar. Tahapnya terkini, bukan saat membalas.
@@ -122,16 +122,16 @@ Hasil cek nomor disimpan di tabel `whatsapp_number_checks` (nomor, terdaftar ata
 dihapus. Setelah deploy: `pnpm db:deploy` (migrasi `20261216090000_whatsapp_number_checks`; nomor yang dulu gagal
 karena tidak terdaftar ikut diisikan) lalu restart API.
 
-### Perlu dikejar, tren, dan ekspor
+### Perlu dihubungi lagi, tren, dan ekspor
 
-- **Perlu dikejar:** nomor yang tidak membalas dalam 3 hari dan tidak pernah ditindaklanjuti staf (lihat Tindak lanjut), maksimal
+- **Perlu dihubungi lagi:** nomor yang tidak membalas dalam 3 hari dan tidak pernah ditindaklanjuti staf (lihat Tindak lanjut), maksimal
   30 yang terbaru dihubungi, dengan tautan ke chatnya. Nomor di daftar larangan tidak ikut. Tidak dikirim ke AI.
 - **Tren** (`GET /reports/trend`): 12 laporan mingguan terakhir yang sudah memuat jangkauan nomor: jumlah dihubungi, tingkat
   balas total dan per staf (lima staf terbanyak), dan median waktu membalas pelanggan. Tiap titik adalah angka **saat
   laporannya dibuat**, tidak dihitung ulang, jadi minggu yang baru berlalu bisa terlalu rendah sampai balasan terakhir
   datang. Laporan manual tidak ikut agar tidak ada minggu yang tumpang tindih.
 - **Unduh CSV** (`GET /reports/:id/export`): jangkauan per staf, kecepatan membalas, kirim terjadwal, dan daftar perlu
-  dikejar, dalam satu file untuk Excel. Sel yang diawali rumus diberi tanda kutip. Daftar perlu dikejar memuat nama kontak,
+  dihubungi lagi, dalam satu file untuk Excel. Sel yang diawali rumus diberi tanda kutip. Daftar perlu dihubungi lagi memuat nama kontak,
   jadi perlakukan file ini sebagai data pelanggan. Setiap unduhan dicatat di audit (`report.exported`).
 - **Cetak atau simpan PDF:** memakai dialog cetak browser; menu samping dan tombol disembunyikan saat dicetak. Grafik tren
   tidak ikut dicetak.
@@ -163,7 +163,7 @@ Perlu `OPENAI_API_KEY`. Setelah deploy: `pnpm db:deploy` (migrasi `2026121409000
 
 ## Biaya
 
-Halaman **Biaya laporan** (`/reports/costs`, tombol di kanan atas halaman Reporting) menunjukkan token dan biaya AI per
+Halaman **Biaya laporan** (`/reports/costs`, tautan "Lihat biaya laporan" di tab Laporan tersimpan) menunjukkan token dan biaya AI per
 laporan, bulan berjalan, dan sejak awal. Angka diambil dari riwayat pemakaian AI (jenis `CHAT_INSIGHT` dan
 `SALES_REPORT`); percobaan yang dibuat ulang ikut dijumlah.
 
@@ -186,8 +186,8 @@ Laporan langsung (di bawah) selalu tanpa AI. AI hanya jalan saat tombol **Buat l
 
 Halaman Laporan punya dua tab:
 
-- **Langsung (tanpa AI):** pilih tanggal, angka muncul sendiri. Tidak pernah memuat bagian AI.
-- **Tersimpan (bisa dengan AI):** pembuat laporan, pilihan laporan, dan laporan yang dipilih (terbaru bila belum memilih). Tiap laporan membawa `withAi` dan `metrics.ai.enabled` dari API: `withAi` bernilai `true` hanya bila analisis AI benar-benar jalan (ada ringkasan atau chat yang dianalisis). Laporan lama tanpa `ai.enabled` dianggap dibuat dengan AI bila punya ringkasan atau chat terbaca.
+- **Angka terbaru (tanpa AI):** pilih periode (7, 30, atau 90 hari; tombol "Atur tanggal" membuka kolom Dari dan Sampai), angka muncul sendiri. Tidak pernah memuat bagian AI.
+- **Laporan tersimpan (bisa dengan AI):** pembuat laporan, pilihan laporan, dan laporan yang dipilih (terbaru bila belum memilih). Tiap laporan membawa `withAi` dan `metrics.ai.enabled` dari API: `withAi` bernilai `true` hanya bila analisis AI benar-benar jalan (ada ringkasan atau chat yang dianalisis). Laporan lama tanpa `ai.enabled` dianggap dibuat dengan AI bila punya ringkasan atau chat terbaca.
 
 Penandanya:
 
@@ -204,16 +204,17 @@ Laporan tersimpan (mingguan Senin 06.00 WIB dan yang manual) tetap ada di piliha
 
 ## Susunan halaman
 
-Dari atas: Kesimpulan, angka utama, aktivitas pesan, jangkauan nomor, perlu tindakan, tabel per staf, kecepatan membalas, kirim terjadwal, prospek dingin, cara menghitung, lalu grafik tren.
+Dari atas: Kesimpulan, angka utama, perlu tindakan, lalu "Rincian angka" (aktivitas pesan, hasil menghubungi nomor, tabel per staf, kecepatan membalas, kirim terjadwal, prospek dingin), cara menghitung, lalu grafik tren.
 
-- **Kesimpulan** disusun kode (`buildInsights` di `packages/shared/src/report-insights.ts`) dengan aturan tetap, tanpa AI: peringatan dulu, lalu yang membaik, lalu catatan.
+- **Kesimpulan** disusun kode (`buildInsights` di `packages/shared/src/report-insights.ts`) dengan aturan tetap, tanpa AI. Peringatan tampil dulu di "Perlu ditindaklanjuti" dengan huruf lebih besar; yang punya daftar (`to` pada `Insight`) diberi tautan "Lihat daftar" ke bagian di bawahnya. Yang membaik dan catatan lain tampil lebih kecil sesudahnya.
+- **Warna tetap di seluruh halaman:** hijau untuk membalas atau cepat, abu gelap untuk tidak membalas, abu muda untuk masih menunggu, merah untuk belum dihubungi lagi atau lebih dari 24 jam. Batang jumlah pesan memakai `--chart-volume` (kuning lebih tua dari warna merek) supaya terbaca di latar putih.
 - **Patokan** (`baselineOf`) adalah rata-rata sampai 4 laporan mingguan tersimpan sebelum periode yang dibuka. Tingkat balas dan median waktu balas dibandingkan dengan patokan itu; jumlah (nomor dihubungi, menunggu lebih dari 24 jam) dibandingkan dengan periode sebelumnya. Bila belum ada 2 laporan mingguan berisi jangkauan nomor, pembandingnya periode sebelumnya.
 - **Sampel kecil:** persentase dari kurang dari 10 nomor (`MIN_RATE_SAMPLE`) ditandai dan tidak dinilai. Staf ditandai "jauh di bawah tim" bila tingkat balasnya 15 poin atau lebih di bawah tim dengan sampel cukup.
-- Tabel per staf menggabungkan jangkauan, kecepatan balas, belum dikejar, chat menunggu, dan klaim terlarang; kolom chat aktif, chat baru, dan pesan per staf tetap ada di CSV.
+- Tabel per staf memuat lima kolom utama; "Dibalas ≤ 1 jam" dan "Belum dihubungi lagi" muncul lewat tombol "Tampilkan semua kolom" (dan selalu ikut saat dicetak). Setiap angka utama punya satu baris penjelasan di bawahnya. Tabel per staf menggabungkan jangkauan, kecepatan balas, belum dihubungi lagi, chat menunggu, dan klaim terlarang; kolom chat aktif, chat baru, dan pesan per staf tetap ada di CSV.
 
 ## Ritme harian dan jam sibuk
 
-Laporan memuat `activity`: per hari (WIB) jumlah nomor dihubungi, pesan masuk, dan pesan keluar, serta sebaran pesan masuk dan keluar menurut jam 0 sampai 23. Dashboard menampilkannya sebagai grafik kecil dengan skala sendiri-sendiri; rentang 3 jam tersibuk disorot dan masuk ke kalimat Kesimpulan bila pesan masuknya minimal 20. Hanya pesan terkirim di dalam periode yang dihitung, dan "dihubungi" memakai aturan jangkauan nomor yang sama. CSV memuat bagian AKTIVITAS PER HARI dan PESAN PER JAM. Laporan lama tidak punya data ini, jadi bagiannya tidak tampil.
+Laporan memuat `activity`: per hari (WIB) jumlah nomor dihubungi, pesan masuk, dan pesan keluar, serta sebaran pesan masuk dan keluar menurut jam 0 sampai 23. Dashboard menampilkannya sebagai grafik kecil dengan skala sendiri-sendiri; rentang 3 jam tersibuk disorot dan masuk ke kalimat Kesimpulan bila pesan masuknya minimal 20. Hanya pesan terkirim di dalam periode yang dihitung, dan "dihubungi" memakai aturan jangkauan nomor yang sama. CSV memuat bagian AKTIVITAS PER HARI dan PESAN PER JAM. Laporan lama tidak punya data ini, jadi bagiannya tidak tampil. Bagian ini tertutup secara bawaan dan hanya menampilkan ringkasan jam tersibuk; klik judulnya untuk membuka grafik. Saat dicetak, bagian ini otomatis terbuka.
 
 ## Mengukur dan memakai AI di laporan
 

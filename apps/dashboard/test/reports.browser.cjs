@@ -509,12 +509,14 @@ async function main() {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseURL}/reports`);
     await page.getByRole('heading', { name: 'Reporting', level: 1 }).waitFor();
-    await page.getByText('Jangkauan nomor').first().waitFor();
+    await page.getByText('Hasil menghubungi nomor').first().waitFor();
+    // Grafik jam sibuk dilipat: intinya terlihat di judulnya, grafiknya muncul setelah dibuka.
+    await page.getByText('Ritme harian dan jam sibuk').first().click();
     for (const text of [
       '1 jam 35 menit',
-      'Jangkauan nomor',
+      'Hasil menghubungi nomor',
       'Tren 3 minggu terakhir',
-      'Perlu dikejar (31)',
+      'Perlu dihubungi lagi (31)',
       'Nina Kurnia',
       'Unduh CSV',
       'Cetak atau simpan PDF',
@@ -524,7 +526,7 @@ async function main() {
       '22%',
       'Kesimpulan',
       'Tingkat balas 27%, sebanding dengan rata-rata 3 minggu (29%).',
-      '50 dari 80 nomor yang tidak membalas belum pernah dikejar (63%)',
+      '50 dari 80 nomor yang tidak membalas belum pernah dihubungi lagi (63%)',
       '3 chat menunggu balasan staf lebih dari 24 jam',
       '10 nomor masih menunggu balasan',
       'dari rata-rata 3 minggu (29%)',
@@ -568,7 +570,7 @@ async function main() {
       assert.equal(
         await page.getByText(text).count(),
         0,
-        `${text} tidak boleh ada di tab Langsung`,
+        `${text} tidak boleh ada di tab Angka terbaru`,
       );
     // Laporan langsung: muncul tanpa menekan tombol apa pun, bawaannya 7 hari terakhir.
     assert.ok(calls.live.length >= 1);
@@ -599,7 +601,7 @@ async function main() {
       ['Chat baru', 'newChats'],
       ['Membalas', 'replied'],
       ['Tidak membalas', 'notReplied'],
-      ['Belum dikejar', 'noFollowUp'],
+      ['Belum dihubungi lagi', 'noFollowUp'],
       ['1 kali', 'followedOnce'],
       ['2 kali atau lebih', 'followedMore'],
     ]) {
@@ -629,13 +631,14 @@ async function main() {
 
     // Mengubah tanggal langsung meminta angka baru.
     const before = calls.live.length;
+    await page.getByRole('button', { name: 'Atur tanggal' }).click();
     await page.locator('#filter-from').fill(from.slice(0, 8) + '01');
     await page.waitForTimeout(500);
     assert.ok(calls.live.length > before, 'ganti tanggal memuat ulang');
     assert.equal(calls.live.at(-1).from, from.slice(0, 8) + '01');
 
     // Tab Tersimpan: laporan terbaru (dengan AI) terbuka, ditandai jelas.
-    await page.getByRole('tab', { name: 'Tersimpan (bisa dengan AI)' }).click();
+    await page.getByRole('tab', { name: 'Laporan tersimpan' }).click();
     await page.getByText('Dengan AI', { exact: true }).first().waitFor();
     // Laporan tersimpan adalah snapshot, jadi angkanya tidak bisa diklik.
     assert.equal(await page.getByRole('button', { name: /lihat daftar/ }).count(), 0);
@@ -670,7 +673,7 @@ async function main() {
     // Laporan tersimpan tanpa AI: ditandai "Tanpa AI" dan semua bagian AI hilang.
     await page.getByLabel('Laporan yang ditampilkan').selectOption('r-3');
     await page.getByText('Tanpa AI', { exact: true }).first().waitFor();
-    await page.getByText('Jangkauan nomor').first().waitFor();
+    await page.getByText('Hasil menghubungi nomor').first().waitFor();
     for (const text of [
       'Ringkasan dan langkah berikutnya',
       'Perjalanan pelanggan',
@@ -730,7 +733,9 @@ async function main() {
     assert.ok(await page.getByText('Tanya AI tentang laporan ini').isVisible());
     assert.ok(await page.getByText('Dijawab AI').isVisible());
     assert.equal(await page.getByRole('button', { name: 'Tanya', exact: true }).isDisabled(), true);
-    await page.getByRole('button', { name: 'Siapa yang paling perlu dikejar sekarang?' }).click();
+    await page
+      .getByRole('button', { name: 'Siapa yang paling perlu dihubungi lagi sekarang?' })
+      .click();
     await page.getByText('Kejar Budi Santoso dulu, dia siap daftar.').waitFor();
     await page.getByLabel('Pertanyaan').fill('Berapa bonus staf bulan ini?');
     await page.getByRole('button', { name: 'Tanya', exact: true }).click();
@@ -740,7 +745,7 @@ async function main() {
       calls.ask.map((a) => a.id),
       ['r-1', 'r-1'],
     );
-    assert.equal(calls.ask[0].question, 'Siapa yang paling perlu dikejar sekarang?');
+    assert.equal(calls.ask[0].question, 'Siapa yang paling perlu dihubungi lagi sekarang?');
 
     // Kotak AI dikendalikan data server: klik, lalu tunggu jadi tercentang; Buat laporan menyimpannya.
     await page.getByRole('checkbox').click();
@@ -762,7 +767,8 @@ async function main() {
     if (process.env.SHOT_MOBILE)
       await page.screenshot({ path: process.env.SHOT_MOBILE, fullPage: true });
 
-    await page.getByRole('link', { name: 'Biaya laporan' }).click();
+    await page.getByRole('tab', { name: 'Laporan tersimpan' }).click();
+    await page.getByRole('link', { name: 'Lihat biaya laporan' }).click();
     await page.getByRole('heading', { name: 'Biaya laporan', level: 1 }).waitFor();
     await page.getByText('Harga model gpt-4o-mini belum diisi').waitFor();
     for (const text of ['US$0,0093', 'Belum bisa dihitung', 'perkiraan dari harga sekarang'])
@@ -899,7 +905,7 @@ async function main() {
     await page.reload();
     await page.getByText('Wati Lestari').waitFor({ state: 'detached' });
     await page.goto(`${baseURL}/reports`);
-    await page.getByText('Jangkauan nomor').first().waitFor({ state: 'detached' });
+    await page.getByText('Hasil menghubungi nomor').first().waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('button', { name: 'Buat laporan' }).count(), 0);
     assert.deepEqual(errors, []);
     console.log('PASS reports');

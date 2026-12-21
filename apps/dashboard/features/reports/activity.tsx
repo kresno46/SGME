@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Section } from './parts';
+import { Fold } from './parts';
 
 const AXIS = { fontSize: 11, fill: 'var(--muted-foreground)' };
 const WIB = 'Asia/Jakarta';
@@ -76,7 +76,7 @@ function MiniBar({
               {data.map((p) => (
                 <Cell
                   key={p.label}
-                  fill={emphasis && !p.hot ? 'var(--muted-foreground)' : 'var(--chart-1)'}
+                  fill={emphasis && !p.hot ? 'var(--muted-foreground)' : 'var(--chart-volume)'}
                   fillOpacity={emphasis && !p.hot ? 0.35 : 1}
                 />
               ))}
@@ -123,8 +123,15 @@ export function ActivitySection({
       return { label: days.length <= 7 ? p.weekday : p.num, full: p.full, value: d[key] };
     });
 
+  const peaks = [
+    inPeak && `Pesan masuk paling ramai jam ${hourRange(inPeak)} WIB`,
+    outPeak && `pesan keluar jam ${hourRange(outPeak)}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   return (
-    <Section title="Ritme harian dan jam sibuk">
+    <Fold title="Ritme harian dan jam sibuk" summary={peaks || 'Buka untuk melihat grafiknya'}>
       <div className="grid gap-x-6 gap-y-6 lg:grid-cols-3">
         <MiniBar
           title="Nomor dihubungi per hari"
@@ -173,6 +180,6 @@ export function ActivitySection({
         Jam menurut WIB. Dihubungi adalah nomor yang pesan pertamanya sejak awal dikirim staf pada
         hari itu. Tiap grafik punya skala sendiri supaya pesan masuk yang sedikit tetap terbaca.
       </p>
-    </Section>
+    </Fold>
   );
 }

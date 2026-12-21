@@ -59,7 +59,7 @@ import {
 import { ActivitySection } from './activity';
 import { AccuracyNote, AskPanel, Rating } from './ai-quality';
 import { NarrativeSections } from './narrative';
-import { ChatLink, GroupHeading, Section } from './parts';
+import { ChatLink, GroupHeading, Section, STACK } from './parts';
 import { TrendSection } from './trend';
 
 const DAY = 86_400_000;
@@ -139,7 +139,7 @@ function Generator({ onCreated }: { onCreated: () => void }) {
       )}
       {!HIDE_REPORT_AI && (
         <p className="text-xs text-muted-foreground">
-          AI hanya jalan saat tombol di atas diklik. Laporan mingguan otomatis dan tab Langsung
+          AI hanya jalan saat tombol di atas diklik. Laporan mingguan otomatis dan tab Angka terbaru
           selalu tanpa AI.
         </p>
       )}
@@ -228,8 +228,8 @@ function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
   return (
     <Section title="Tingkat balas per kirim terjadwal">
       <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
+        <Table className={STACK.body}>
+          <TableHeader className={STACK.head}>
             <TableRow>
               <TableHead>Kiriman</TableHead>
               <TableHead>Staf</TableHead>
@@ -240,22 +240,34 @@ function CampaignSection({ campaigns }: { campaigns: ReportCampaign[] }) {
               <TableHead>Tingkat balas</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className={STACK.body}>
             {campaigns.map((c) => (
-              <TableRow key={c.broadcastId}>
-                <TableCell className="max-w-xs">
+              <TableRow key={c.broadcastId} className={STACK.row}>
+                <TableCell className={cn('max-w-xs', STACK.title)}>
                   <span className="font-medium">{c.name}</span>
                   <span className="block truncate text-xs text-muted-foreground" title={c.message}>
                     {c.message}
                   </span>
                 </TableCell>
-                <TableCell>{c.staffName}</TableCell>
-                <TableCell className="tabular-nums">{c.sent}</TableCell>
-                <TableCell className="tabular-nums">{c.replied}</TableCell>
-                <TableCell className="tabular-nums">{c.waiting}</TableCell>
-                <TableCell className="tabular-nums">{c.notReplied}</TableCell>
+                <TableCell data-label="Staf" className={STACK.cell}>
+                  {c.staffName}
+                </TableCell>
+                <TableCell data-label="Terkirim" className={cn('tabular-nums', STACK.cell)}>
+                  {c.sent}
+                </TableCell>
+                <TableCell data-label="Membalas" className={cn('tabular-nums', STACK.cell)}>
+                  {c.replied}
+                </TableCell>
+                <TableCell data-label="Menunggu" className={cn('tabular-nums', STACK.cell)}>
+                  {c.waiting}
+                </TableCell>
+                <TableCell data-label="Tidak membalas" className={cn('tabular-nums', STACK.cell)}>
+                  {c.notReplied}
+                </TableCell>
                 <TableCell
+                  data-label="Tingkat balas"
                   className={cn(
+                    STACK.cell,
                     'tabular-nums',
                     c.replied + c.notReplied < MIN_RATE_SAMPLE && 'text-muted-foreground',
                   )}
@@ -375,14 +387,21 @@ function Detail({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="hidden text-sm font-medium print:block">{periodLabel(report)}</p>
-        <div className="flex flex-wrap gap-2 print:hidden">
-          <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
+        <div className="flex gap-2 print:hidden">
+          <Button asChild variant="outline" size="sm" className="min-h-11 sm:min-h-8">
             <a href={exportHref} download>
               <Download /> Unduh CSV
             </a>
           </Button>
-          <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => window.print()}>
-            <Printer /> Cetak atau simpan PDF
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11 sm:min-h-8"
+            onClick={() => window.print()}
+          >
+            <Printer />
+            <span className="sm:hidden">Cetak / PDF</span>
+            <span className="hidden sm:inline">Cetak atau simpan PDF</span>
           </Button>
         </div>
       </div>
@@ -404,9 +423,13 @@ function Detail({
       )}
       <Summary insights={insights} />
       <KpiRow m={m} baseline={baseline} drill={drill} />
+      <ActionPanel m={m} />
+      <GroupHeading
+        title="Rincian angka"
+        note="Isi lengkap di balik ringkasan di atas: aktivitas pesan, hasil menghubungi nomor, per staf, kecepatan membalas, dan jam sibuk."
+      />
       <ActivityStrip m={m} drill={drill} />
       {m.outreach && <ReachSection o={m.outreach.current} ai={ai} drill={drill} />}
-      <ActionPanel m={m} />
       <StaffTable m={m} baseline={baseline} ai={ai} />
       {m.replySpeed && <SpeedSection speed={m.replySpeed} />}
       {m.activity && <ActivitySection activity={m.activity} />}
@@ -481,7 +504,8 @@ function LiveStatus({ updatedAt, fetching }: { updatedAt: number; fetching: bool
   return (
     <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground print:hidden">
       {fetching && <Loader2 className="size-3.5 animate-spin" />}
-      Angka langsung dari data chat, diperbarui otomatis tiap menit.
+      Angka langsung dari data chat, diperbarui otomatis tiap menit. Angka bergaris titik bisa
+      diklik untuk melihat daftarnya.
       {updatedAt > 0 &&
         ` Terakhir ${new Intl.DateTimeFormat('id-ID', { timeStyle: 'medium', timeZone: WIB }).format(updatedAt)} WIB.`}
     </p>
@@ -560,22 +584,13 @@ export function ReportsPage() {
     <>
       <PageHeader
         title="Reporting"
-        description="Angka WhatsApp semua staf, dihitung langsung dari data chat. Laporan mingguan tersimpan otomatis tiap Senin pukul 06.00 WIB untuk grafik tren."
-        actions={
-          HIDE_REPORT_AI ? undefined : (
-            <Button asChild variant="outline" className="min-h-11 print:hidden sm:min-h-9">
-              <Link href="/reports/costs">Biaya laporan</Link>
-            </Button>
-          )
-        }
+        description="Angka WhatsApp semua staf, dihitung langsung dari data chat."
       />
       <ReportingNav />
       <Tabs value={tab} onValueChange={(t) => setTab(t as 'live' | 'saved')}>
         <TabsList className="print:hidden">
-          <TabsTrigger value="live">Langsung (tanpa AI)</TabsTrigger>
-          <TabsTrigger value="saved">
-            {HIDE_REPORT_AI ? 'Laporan tersimpan' : 'Tersimpan (bisa dengan AI)'}
-          </TabsTrigger>
+          <TabsTrigger value="live">Angka terbaru</TabsTrigger>
+          <TabsTrigger value="saved">Laporan tersimpan</TabsTrigger>
         </TabsList>
         <TabsContent value="live" className="space-y-4">
           <div>
@@ -594,6 +609,23 @@ export function ReportsPage() {
           />
         </TabsContent>
         <TabsContent value="saved" className="space-y-4">
+          <p className="text-sm text-muted-foreground print:hidden">
+            Salinan laporan yang sudah disimpan: dibuat otomatis tiap Senin pukul 06.00 WIB (dipakai
+            untuk grafik tren), atau Anda buat sendiri.
+            {HIDE_REPORT_AI ? '' : ' Ringkasan AI hanya ada di sini.'}
+            {!HIDE_REPORT_AI && (
+              <>
+                {' '}
+                <Link
+                  href="/reports/costs"
+                  className="rounded-sm font-medium text-brand-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  Lihat biaya laporan
+                </Link>
+                .
+              </>
+            )}
+          </p>
           {!HIDE_REPORT_AI && (
             <div className="print:hidden">
               <Generator onCreated={() => setPicked(null)} />

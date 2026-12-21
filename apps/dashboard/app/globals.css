@@ -28,6 +28,7 @@
   --brand-text: oklch(0.52 0.11 80);
   --ring: oklch(0.805 0.165 88);
   --sidebar: oklch(0.99 0.002 265);
+  --chart-volume: oklch(0.62 0.15 80);
   --chart-1: oklch(0.805 0.165 88);
   --chart-2: oklch(0.68 0.15 175);
   --chart-3: oklch(0.52 0.2 268);
@@ -62,6 +63,7 @@
   --brand-text: oklch(0.83 0.15 88);
   --ring: oklch(0.805 0.165 88);
   --sidebar: oklch(0.18 0.016 265);
+  --chart-volume: oklch(0.805 0.165 88);
   --chart-1: oklch(0.805 0.165 88);
   --chart-2: oklch(0.72 0.13 175);
   --chart-3: oklch(0.66 0.17 268);

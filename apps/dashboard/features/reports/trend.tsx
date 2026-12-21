@@ -110,9 +110,13 @@ export function TrendSection() {
               />
               <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.6 }} />
               <Legend wrapperStyle={{ fontSize: 12 }} formatter={legendText} />
-              <Bar dataKey="Membalas" stackId="a" fill="var(--chart-2)" />
-              <Bar dataKey="Tidak membalas" stackId="a" fill="var(--chart-1)" />
-              <Bar dataKey="Menunggu" stackId="a" fill="var(--muted-foreground)" />
+              <Bar dataKey="Membalas" stackId="a" fill="var(--success)" />
+              <Bar dataKey="Tidak membalas" stackId="a" fill="var(--muted-foreground)" />
+              <Bar
+                dataKey="Menunggu"
+                stackId="a"
+                fill="color-mix(in oklab, var(--muted-foreground) 30%, var(--card))"
+              />
             </BarChart>
           </Chart>
           <Chart

@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -53,9 +54,17 @@ export function ReportFilters({
   const staff = useAssignableUsers();
   const error = rangeError(value, maxDays);
   const today = lastDays(1).to;
+  // Tanggal disembunyikan kecuali dibuka, atau rentang yang aktif bukan salah satu tombol hari.
+  const [open, setOpen] = useState(false);
+  const custom = !PRESETS.some((d) => {
+    const r = lastDays(d);
+    return value.from === r.from && value.to === r.to;
+  });
+  const showDates = open || custom || !!error;
   return (
     <div className="mb-4 space-y-3 print:hidden">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">Periode</span>
         {PRESETS.map((days) => {
           const range = lastDays(days);
           const on = value.from === range.from && value.to === range.to;
@@ -72,22 +81,36 @@ export function ReportFilters({
             </Button>
           );
         })}
+        <Button
+          type="button"
+          variant={showDates ? 'secondary' : 'ghost'}
+          aria-expanded={showDates}
+          aria-controls="filter-dates"
+          className="min-h-11 sm:min-h-9"
+          onClick={() => setOpen(!showDates)}
+        >
+          Atur tanggal
+        </Button>
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
-        {(['from', 'to'] as const).map((key) => (
-          <div key={key} className="min-w-0 space-y-1.5">
-            <Label htmlFor={`filter-${key}`}>{key === 'from' ? 'Dari' : 'Sampai'}</Label>
-            <Input
-              id={`filter-${key}`}
-              type="date"
-              max={today}
-              value={value[key]}
-              onChange={(e) => onChange({ ...value, [key]: e.target.value })}
-              className="min-h-11 sm:min-h-9 sm:w-40"
-            />
-          </div>
-        ))}
-        <div className="col-span-2 min-w-0 space-y-1.5">
+      {showDates && (
+        <div id="filter-dates" className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
+          {(['from', 'to'] as const).map((key) => (
+            <div key={key} className="min-w-0 space-y-1.5">
+              <Label htmlFor={`filter-${key}`}>{key === 'from' ? 'Dari' : 'Sampai'}</Label>
+              <Input
+                id={`filter-${key}`}
+                type="date"
+                max={today}
+                value={value[key]}
+                onChange={(e) => onChange({ ...value, [key]: e.target.value })}
+                className="min-h-11 sm:min-h-9 sm:w-40"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
+        <div className="min-w-0 space-y-1.5">
           <Label htmlFor="filter-staff">Staf</Label>
           <Select
             value={value.staffId ?? ALL}

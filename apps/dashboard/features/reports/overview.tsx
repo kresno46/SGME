@@ -22,8 +22,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/primitives';
+import { Button } from '@/components/ui/button';
 import { cn, formatDateTime } from '@/lib/utils';
-import { ChatLink, Section } from './parts';
+import { ChatLink, Section, STACK, useOpenForPrint } from './parts';
 
 const TONE = {
   good: 'text-emerald-700 dark:text-success',
@@ -43,30 +44,67 @@ const plain: DrillFn = (_metric, value) => value;
 
 // ---------------------------------------------------------------- kesimpulan
 
+const INSIGHT_LINK: Record<NonNullable<Insight['to']>, string> = {
+  follow: '#aksi-follow',
+  unanswered: '#aksi-unanswered',
+  claims: '#aksi-claims',
+  reach: '#hasil-nomor',
+};
+
 export function Summary({ insights }: { insights: Insight[] }) {
   if (!insights.length) return null;
+  const todo = insights.filter((i) => i.tone === 'warn');
+  const notes = insights.filter((i) => i.tone !== 'warn');
   return (
     <Section title="Kesimpulan">
-      <ul className="space-y-2 text-sm">
-        {insights.map((i) => (
-          <li key={i.text} className="flex gap-2">
-            {i.tone === 'warn' ? (
-              <AlertTriangle
-                aria-label="Perlu perhatian"
-                className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-warning"
-              />
-            ) : i.tone === 'good' ? (
-              <CheckCircle2
-                aria-label="Membaik"
-                className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-success"
-              />
-            ) : (
-              <span aria-hidden className="size-4 shrink-0" />
-            )}
-            <span>{i.text}</span>
-          </li>
-        ))}
-      </ul>
+      {todo.length > 0 && (
+        <>
+          <p className="mb-2 text-sm font-medium">Perlu ditindaklanjuti</p>
+          <ul className="space-y-2.5">
+            {todo.map((i) => (
+              <li key={i.text} className="flex gap-2 text-base">
+                <AlertTriangle
+                  aria-label="Perlu perhatian"
+                  className="mt-1 size-4 shrink-0 text-amber-700 dark:text-warning"
+                />
+                <span>
+                  {i.text}
+                  {i.to && (
+                    <a
+                      href={INSIGHT_LINK[i.to]}
+                      className="ml-2 inline-flex min-h-11 items-center whitespace-nowrap rounded-sm text-sm font-medium text-brand-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring print:hidden sm:min-h-0"
+                    >
+                      Lihat daftar
+                    </a>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {notes.length > 0 && (
+        <ul
+          className={cn(
+            'space-y-2 text-sm text-muted-foreground',
+            todo.length > 0 && 'mt-4 border-t pt-4',
+          )}
+        >
+          {notes.map((i) => (
+            <li key={i.text} className="flex gap-2">
+              {i.tone === 'good' ? (
+                <CheckCircle2
+                  aria-label="Membaik"
+                  className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-success"
+                />
+              ) : (
+                <span aria-hidden className="size-4 shrink-0" />
+              )}
+              <span>{i.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="mt-3 text-xs text-muted-foreground">
         Disusun otomatis dari angka di bawah dengan aturan tetap, tanpa AI.
       </p>
@@ -119,6 +157,7 @@ export function KpiRow({
     value: React.ReactNode;
     line: React.ReactNode;
     sub: string;
+    help: string;
   }> = [];
   if (o && cur) {
     tiles.push(
@@ -132,7 +171,8 @@ export function KpiRow({
             against={`dari periode sebelumnya (${o.previous.contacted})`}
           />
         ),
-        sub: 'Staf yang menghubungi lebih dulu',
+        sub: '',
+        help: 'Nomor yang pesan pertamanya dikirim staf, bukan pelanggan.',
       },
       {
         label: 'Tingkat balas dalam 3 hari',
@@ -147,6 +187,7 @@ export function KpiRow({
         sub: cur.closed
           ? `${o.current.replied} dari ${cur.closed} nomor yang bisa dinilai${cur.closed < MIN_RATE_SAMPLE ? ' (sampel kecil)' : ''}`
           : 'Belum ada nomor yang bisa dinilai',
+        help: 'Persen nomor yang membalas dalam 3 hari sejak dihubungi staf.',
       },
     );
   }
@@ -161,7 +202,8 @@ export function KpiRow({
           against={medRef === null ? '' : `dari ${refLabel} (${minutesText(medRef)})`}
         />
       ),
-      sub: med === null ? 'Tidak ada balasan staf pada periode' : 'Sampai pesan pelanggan dibalas',
+      sub: med === null ? 'Tidak ada balasan staf pada periode' : '',
+      help: 'Lama dari pesan pelanggan sampai balasan pertama staf (nilai tengah).',
     },
     {
       label: 'Menunggu balasan lebih dari 24 jam',
@@ -173,7 +215,8 @@ export function KpiRow({
           against={`dari periode sebelumnya (${m.previous.unanswered})`}
         />
       ),
-      sub: 'Pesan terakhir dari pelanggan',
+      sub: '',
+      help: 'Chat yang pesan terakhirnya dari pelanggan dan belum dibalas lebih dari sehari.',
     },
   );
 
@@ -185,7 +228,8 @@ export function KpiRow({
             <dt className="text-sm text-muted-foreground">{t.label}</dt>
             <dd className="text-2xl font-semibold tabular-nums">{t.value}</dd>
             <dd>{t.line}</dd>
-            <dd className="text-xs text-muted-foreground">{t.sub}</dd>
+            {t.sub && <dd className="text-xs text-muted-foreground">{t.sub}</dd>}
+            <dd className="pt-1 text-xs text-muted-foreground">{t.help}</dd>
           </div>
         ))}
       </dl>
@@ -280,7 +324,7 @@ export function ReachSection({
 }) {
   if (o.contacted === 0) return null;
   return (
-    <Section title="Jangkauan nomor">
+    <Section title="Hasil menghubungi nomor" id="hasil-nomor">
       <p className="mb-3 text-sm">
         <span className="font-semibold tabular-nums">{o.contacted}</span> nomor dihubungi staf lebih
         dulu. Hasilnya dalam 3 hari:
@@ -289,17 +333,17 @@ export function ReachSection({
         drill={drill}
         label={`${o.replied} membalas, ${o.waiting} masih menunggu, ${o.notReplied} tidak membalas`}
         segs={[
-          { label: 'Membalas', value: o.replied, className: 'bg-primary', metric: 'replied' },
+          { label: 'Membalas', value: o.replied, className: 'bg-success', metric: 'replied' },
           {
             metric: 'waiting',
             label: 'Masih menunggu (belum final)',
             value: o.waiting,
-            className: 'bg-muted-foreground/25',
+            className: 'bg-muted-foreground/30',
           },
           {
             label: 'Tidak membalas',
             value: o.notReplied,
-            className: 'bg-muted-foreground/60',
+            className: 'bg-muted-foreground',
             metric: 'notReplied',
           },
         ]}
@@ -320,10 +364,10 @@ export function ReachSection({
           </h4>
           <SegBar
             drill={drill}
-            label={`${o.noFollowUp} belum dikejar, ${o.followedOnce} sekali, ${o.followedMore} dua kali atau lebih`}
+            label={`${o.noFollowUp} belum dihubungi lagi, ${o.followedOnce} sekali, ${o.followedMore} dua kali atau lebih`}
             segs={[
               {
-                label: 'Belum dikejar',
+                label: 'Belum dihubungi lagi',
                 value: o.noFollowUp,
                 className: 'bg-destructive/70',
                 metric: 'noFollowUp',
@@ -362,10 +406,17 @@ export function ReachSection({
           )}
           {o.skipped + o.failed > 0 && (
             <div>
-              <dt className="text-muted-foreground">Dilewati atau gagal kirim</dt>
+              <dt className="text-muted-foreground">Tidak terkirim</dt>
               <dd>
-                <span className="font-semibold tabular-nums">{o.skipped + o.failed}</span>:{' '}
-                {o.skipped} dilewati (daftar larangan, berhenti), {o.failed} gagal
+                <span className="font-semibold tabular-nums">{o.skipped + o.failed}</span> nomor
+                {': '}
+                {[
+                  o.skipped > 0 &&
+                    `${o.skipped} dilewati karena ada di daftar larangan atau sudah minta berhenti`,
+                  o.failed > 0 && `${o.failed} gagal kirim`,
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
               </dd>
             </div>
           )}
@@ -380,11 +431,13 @@ export function ReachSection({
 const SHOWN = 5;
 
 function ActionList<T>({
+  id,
   title,
   total,
   items,
   render,
 }: {
+  id: string;
   title: string;
   total: number;
   items: T[];
@@ -393,7 +446,7 @@ function ActionList<T>({
   const [all, setAll] = useState(false);
   const rows = all ? items : items.slice(0, SHOWN);
   return (
-    <div>
+    <div id={id} className="scroll-mt-20">
       <h4 className="mb-2 text-sm font-semibold">
         {title} ({total})
       </h4>
@@ -427,6 +480,7 @@ export function ActionPanel({ m }: { m: ReportMetrics }) {
         <div className="grid gap-x-8 gap-y-6 md:grid-cols-2 xl:grid-cols-3">
           {m.unanswered.length > 0 && (
             <ActionList
+              id="aksi-unanswered"
               title="Belum dibalas lebih dari 24 jam"
               total={m.unanswered.length}
               items={m.unanswered}
@@ -442,7 +496,8 @@ export function ActionPanel({ m }: { m: ReportMetrics }) {
           )}
           {toFollow && toFollow.items.length > 0 && (
             <ActionList
-              title="Perlu dikejar"
+              id="aksi-follow"
+              title="Perlu dihubungi lagi"
               total={toFollow.total}
               items={toFollow.items}
               render={(i) => (
@@ -457,6 +512,7 @@ export function ActionPanel({ m }: { m: ReportMetrics }) {
           )}
           {m.claims.length > 0 && (
             <ActionList
+              id="aksi-claims"
               title="Klaim terlarang"
               total={m.claims.length}
               items={m.claims}
@@ -502,6 +558,9 @@ export function StaffTable({
 }) {
   const o = m.outreach;
   const team = o ? replyRate(o.current) : null;
+  // "Dibalas ≤ 1 jam" dan "Belum dihubungi lagi" sudah ada ringkasannya di bagian lain; di sini disembunyikan dulu.
+  const [more, setMore] = useState(false);
+  useOpenForPrint(setMore);
   const ids = new Map<string, string>();
   for (const s of [...(o?.staff ?? []), ...m.staff, ...(m.replySpeed?.staff ?? [])])
     ids.set(s.userId, s.name);
@@ -550,88 +609,124 @@ export function StaffTable({
     const med = r.totals?.medianReplyMinutes ?? null;
     return (
       <>
-        <TableCell className="tabular-nums">{r.reach ? r.reach.contacted : '–'}</TableCell>
-        <TableCell className="tabular-nums">{rateCell(r.reach, r.id === 'all')}</TableCell>
-        <TableCell className="tabular-nums">
-          {total && r.speed ? (
-            <>
-              {pct(fast(r.speed) / total)}%
-              <span className="block text-xs font-normal text-muted-foreground">dari {total}</span>
-            </>
-          ) : (
-            '–'
-          )}
+        <TableCell data-label="Dihubungi" className={cn(STACK.cell, 'tabular-nums')}>
+          {r.reach ? r.reach.contacted : '–'}
         </TableCell>
-        <TableCell className="tabular-nums">{med === null ? '–' : minutesText(med)}</TableCell>
-        <TableCell className="tabular-nums">
-          {r.reach && r.reach.notReplied > 0 ? (
-            <>
-              {r.reach.noFollowUp}
-              <span className="block text-xs font-normal text-muted-foreground">
-                dari {r.reach.notReplied}
-              </span>
-            </>
-          ) : (
-            '–'
-          )}
+        <TableCell data-label="Tingkat balas" className={cn(STACK.cell, 'tabular-nums')}>
+          {rateCell(r.reach, r.id === 'all')}
         </TableCell>
+        {more && (
+          <TableCell data-label="Dibalas ≤ 1 jam" className={cn(STACK.cell, 'tabular-nums')}>
+            {total && r.speed ? (
+              <>
+                {pct(fast(r.speed) / total)}%
+                <span className="block text-xs font-normal text-muted-foreground">
+                  dari {total}
+                </span>
+              </>
+            ) : (
+              '–'
+            )}
+          </TableCell>
+        )}
+        <TableCell data-label="Waktu balas" className={cn(STACK.cell, 'tabular-nums')}>
+          {med === null ? '–' : minutesText(med)}
+        </TableCell>
+        {more && (
+          <TableCell data-label="Belum dihubungi lagi" className={cn(STACK.cell, 'tabular-nums')}>
+            {r.reach && r.reach.notReplied > 0 ? (
+              <>
+                {r.reach.noFollowUp}
+                <span className="block text-xs font-normal text-muted-foreground">
+                  dari {r.reach.notReplied}
+                </span>
+              </>
+            ) : (
+              '–'
+            )}
+          </TableCell>
+        )}
         {ai && (
-          <TableCell className="tabular-nums">
+          <TableCell data-label="Berminat (AI)" className={cn(STACK.cell, 'tabular-nums')}>
             {r.reach && r.reach.analyzedReplies > 0
               ? `${r.reach.interested} dari ${r.reach.analyzedReplies}`
               : '–'}
           </TableCell>
         )}
-        <TableCell className="tabular-nums">{r.totals ? r.totals.unanswered : '–'}</TableCell>
-        <TableCell className="tabular-nums">{r.claims}</TableCell>
+        <TableCell data-label="Menunggu > 24 jam" className={cn(STACK.cell, 'tabular-nums')}>
+          {r.totals ? r.totals.unanswered : '–'}
+        </TableCell>
+        <TableCell data-label="Klaim" className={cn(STACK.cell, 'tabular-nums')}>
+          {r.claims}
+        </TableCell>
       </>
     );
   };
 
-  const sticky = 'sticky left-0 z-10 whitespace-nowrap bg-card';
+  const sticky = 'sticky left-0 z-10 whitespace-nowrap bg-card max-sm:static max-sm:bg-transparent';
   return (
     <Section title="Per staf">
+      <div className="mb-2 flex justify-end print:hidden">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={more}
+          className="min-h-11 sm:min-h-8"
+          onClick={() => setMore(!more)}
+        >
+          {more ? 'Sembunyikan kolom lain' : 'Tampilkan semua kolom'}
+        </Button>
+      </div>
       <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
+        <Table className={STACK.body}>
+          <TableHeader className={STACK.head}>
             <TableRow>
               <TableHead className={sticky}>Staf</TableHead>
               <TableHead>Dihubungi</TableHead>
               <TableHead>Tingkat balas</TableHead>
-              <TableHead>Dibalas ≤ 1 jam</TableHead>
+              {more && <TableHead>Dibalas ≤ 1 jam</TableHead>}
               <TableHead>Waktu balas</TableHead>
-              <TableHead>Belum dikejar</TableHead>
+              {more && <TableHead>Belum dihubungi lagi</TableHead>}
               {ai && <TableHead>Berminat (AI)</TableHead>}
               <TableHead>Menunggu &gt; 24 jam</TableHead>
               <TableHead>Klaim</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className={STACK.body}>
             {[all, ...rows].map((r) => (
-              <TableRow key={r.id} className={r.id === 'all' ? 'font-semibold' : undefined}>
-                <TableCell className={cn('font-medium', sticky)}>{r.name}</TableCell>
+              <TableRow
+                key={r.id}
+                className={cn(STACK.row, r.id === 'all' && 'font-semibold max-sm:bg-muted/40')}
+              >
+                <TableCell className={cn('font-medium', sticky, STACK.title)}>{r.name}</TableCell>
                 {line(r)}
               </TableRow>
             ))}
             {baseline && (
-              <TableRow className="text-muted-foreground">
-                <TableCell className="sticky left-0 z-10 bg-card font-medium">
+              <TableRow className={cn('text-muted-foreground', STACK.row)}>
+                <TableCell
+                  className={cn(
+                    'sticky left-0 z-10 bg-card font-medium max-sm:static max-sm:bg-transparent',
+                    STACK.title,
+                  )}
+                >
                   Rata-rata {baseline.weeks} minggu
                 </TableCell>
-                <TableCell>–</TableCell>
-                <TableCell className="tabular-nums">
+                <TableCell className="max-sm:hidden">–</TableCell>
+                <TableCell data-label="Tingkat balas" className={cn('tabular-nums', STACK.cell)}>
                   {baseline.replyRate === null ? '–' : `${pct(baseline.replyRate)}%`}
                 </TableCell>
-                <TableCell>–</TableCell>
-                <TableCell className="tabular-nums">
+                {more && <TableCell className="max-sm:hidden">–</TableCell>}
+                <TableCell data-label="Waktu balas" className={cn('tabular-nums', STACK.cell)}>
                   {baseline.medianReplyMinutes === null
                     ? '–'
                     : minutesText(baseline.medianReplyMinutes)}
                 </TableCell>
-                <TableCell>–</TableCell>
-                {ai && <TableCell>–</TableCell>}
-                <TableCell>–</TableCell>
-                <TableCell>–</TableCell>
+                {more && <TableCell className="max-sm:hidden">–</TableCell>}
+                {ai && <TableCell className="max-sm:hidden">–</TableCell>}
+                <TableCell className="max-sm:hidden">–</TableCell>
+                <TableCell className="max-sm:hidden">–</TableCell>
               </TableRow>
             )}
           </TableBody>
@@ -660,8 +755,8 @@ export function SpeedSection({ speed }: { speed: NonNullable<ReportMetrics['repl
       <SegBar
         label={`${t.within5} sampai 5 menit, ${t.within60} sampai 1 jam, ${t.within1440} sampai 24 jam, ${t.over1440} lebih dari 24 jam`}
         segs={[
-          { label: 'Sampai 5 menit', value: t.within5, className: 'bg-primary' },
-          { label: '5 menit sampai 1 jam', value: t.within60, className: 'bg-primary/55' },
+          { label: 'Sampai 5 menit', value: t.within5, className: 'bg-success' },
+          { label: '5 menit sampai 1 jam', value: t.within60, className: 'bg-success/55' },
           { label: '1 sampai 24 jam', value: t.within1440, className: 'bg-muted-foreground/45' },
           { label: 'Lebih dari 24 jam', value: t.over1440, className: 'bg-destructive/70' },
         ]}
@@ -689,8 +784,8 @@ export function Method() {
           jadi angka periode terbaru bisa naik.
         </li>
         <li>
-          Belum dikejar: dari yang tidak membalas, staf tidak mengirim pesan lagi dalam 3 hari itu.
-          Pesan berjarak kurang dari 6 jam dari pesan sebelumnya dianggap satu kontak.
+          Belum dihubungi lagi: dari yang tidak membalas, staf tidak mengirim pesan lagi dalam 3
+          hari itu. Pesan berjarak kurang dari 6 jam dari pesan sebelumnya dianggap satu kontak.
         </li>
         <li>
           Waktu balas: dari pesan pelanggan yang menunggu sampai balasan pertama staf. Malam dan
