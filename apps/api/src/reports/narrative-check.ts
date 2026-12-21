@@ -81,15 +81,15 @@ export function buildCatalog(input: {
       if (o.notReplied) {
         put(
           'belum_dikejar',
-          `${o.noFollowUp} dari ${o.notReplied} nomor yang tidak membalas belum dikejar (${pct(o.noFollowUp, o.notReplied)}%)`,
+          `${o.noFollowUp} dari ${o.notReplied} nomor yang tidak membalas belum dihubungi lagi (${pct(o.noFollowUp, o.notReplied)}%)`,
         );
         put(
           'dikejar_sekali',
-          `${o.followedOnce} dari ${o.notReplied} nomor yang tidak membalas dikejar 1 kali`,
+          `${o.followedOnce} dari ${o.notReplied} nomor yang tidak membalas dihubungi lagi 1 kali`,
         );
         put(
           'dikejar_lebih',
-          `${o.followedMore} dari ${o.notReplied} nomor yang tidak membalas dikejar 2 kali atau lebih`,
+          `${o.followedMore} dari ${o.notReplied} nomor yang tidak membalas dihubungi lagi 2 kali atau lebih`,
         );
       }
       if (o.checked)

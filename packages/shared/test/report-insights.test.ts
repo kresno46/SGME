@@ -103,7 +103,7 @@ describe('buildInsights', () => {
     expect(down[0]!.tone).toBe('warn');
     expect(down[0]!.text).toContain('turun 20 poin dari periode sebelumnya (30%)');
   });
-  it('menandai yang belum dikejar, tanpa WhatsApp, menunggu, klaim, dan staf jauh di bawah tim', () => {
+  it('menandai yang belum dihubungi lagi, tanpa WhatsApp, menunggu, klaim, dan staf jauh di bawah tim', () => {
     const r = buildInsights({
       ...base,
       claims: 2,
@@ -118,14 +118,16 @@ describe('buildInsights', () => {
       },
     });
     const text = r.map((x) => x.text).join('\n');
-    expect(text).toContain('50 dari 70 nomor yang tidak membalas belum pernah dikejar (71%)');
+    expect(text).toContain(
+      '50 dari 70 nomor yang tidak membalas belum pernah dihubungi lagi (71%)',
+    );
     expect(text).toContain('15 dari 50 nomor yang dicek tidak punya WhatsApp (30%)');
     expect(text).toContain('4 nomor masih menunggu');
     expect(text).toContain('3 chat menunggu balasan');
     expect(text).toContain('2 pesan staf berisi klaim terlarang');
     expect(text).toContain('Rina: tingkat balas 10% dari 40 nomor');
     expect(text).not.toContain('Baru:'); // sampel kecil tidak dinilai
-    expect(text).toContain('Median waktu balas 30 menit, lebih lambat');
+    expect(text).toContain('Staf biasanya membalas dalam 30 menit, lebih lambat');
     // Yang perlu perhatian di depan, catatan di belakang.
     expect(r.at(-1)!.tone).toBe('info');
     expect(r).toHaveLength(8);

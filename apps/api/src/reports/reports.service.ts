@@ -246,7 +246,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
-  /** CSV ringkas untuk dibuka di Excel: jangkauan per staf, kecepatan membalas, kirim terjadwal, dan nomor yang perlu dikejar. */
+  /** CSV ringkas untuk dibuka di Excel: jangkauan per staf, kecepatan membalas, kirim terjadwal, dan nomor yang perlu dihubungi lagi. */
   async exportCsv(user: RequestUser, id: string, meta: RequestMeta) {
     const out = this.csvOf(await this.detail(id));
     await this.audit.log({
@@ -697,7 +697,7 @@ export class ReportsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (m.outreach?.toFollow?.items.length) {
       rows.push(
         [
-          `PERLU DIKEJAR: tidak membalas dan belum ditindaklanjuti (${m.outreach.toFollow.total}, tampil ${m.outreach.toFollow.items.length})`,
+          `PERLU DIHUBUNGI LAGI: tidak membalas dan belum ditindaklanjuti (${m.outreach.toFollow.total}, tampil ${m.outreach.toFollow.items.length})`,
         ],
         ['Kontak', 'Staf', 'Dihubungi pertama (WIB)'],
         ...m.outreach.toFollow.items.map((i) => [

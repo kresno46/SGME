@@ -348,7 +348,7 @@ describe('Laporan untuk atasan (integration)', () => {
     });
   });
 
-  it('daftar perlu dikejar, tren mingguan, dan ekspor CSV', async () => {
+  it('daftar perlu dihubungi lagi, tren mingguan, dan ekspor CSV', async () => {
     const live = await session('s1');
     await chat(live.id, '6281900000001', '=HYPERLINK("http://x")', [
       ['OUTBOUND', '2026-11-03T09:00:00', 'Halo'],
@@ -363,7 +363,7 @@ describe('Laporan untuk atasan (integration)', () => {
     ]);
     const r = await weekly();
     const toFollow = r.metrics.outreach.toFollow;
-    // Hanya yang tidak membalas dan tidak pernah ditindaklanjuti; Intan sudah dikejar sekali.
+    // Hanya yang tidak membalas dan tidak pernah ditindaklanjuti; Intan sudah dihubungi lagi sekali.
     expect(toFollow.total).toBe(1);
     expect(toFollow.items[0]).toMatchObject({ contact: '=HYPERLINK("http://x")', openable: true });
     expect(r.metrics.outreach.current).toMatchObject({
@@ -398,7 +398,7 @@ describe('Laporan untuk atasan (integration)', () => {
     expect(res.headers['content-type']).toContain('text/csv');
     expect(res.headers['content-disposition']).toContain('laporan-2026-11-02.csv');
     expect(res.text).toContain('JANGKAUAN NOMOR');
-    expect(res.text).toContain('PERLU DIKEJAR');
+    expect(res.text).toContain('PERLU DIHUBUNGI LAGI');
     expect(res.text).toContain('AKTIVITAS PER HARI');
     expect(res.text).toContain('PESAN PER JAM');
     // Nama yang diawali rumus diberi tanda kutip agar Excel tidak menjalankannya.
@@ -666,7 +666,7 @@ describe('Laporan untuk atasan (integration)', () => {
     const ask = (question: string, id = r.id) =>
       root.agent.post(`/api/reports/${id}/ask`).set('x-csrf-token', root.csrf).send({ question });
 
-    const ok = await ask('Siapa yang perlu dikejar? Hubungi 0812 3456 7890').expect(201);
+    const ok = await ask('Siapa yang perlu dihubungi lagi? Hubungi 0812 3456 7890').expect(201);
     expect(ok.body).toEqual({
       answer: 'Staf A punya satu pelanggan siap daftar.',
       enoughData: true,
@@ -677,7 +677,7 @@ describe('Laporan untuk atasan (integration)', () => {
     for (const secret of ['Budi', 'Santoso', 'Sari', '3456', 'sari@contoh.id'])
       expect(sent.user).not.toContain(secret);
     expect(sent.user).toContain('[nomor]');
-    expect(sent.user).toContain('Siapa yang perlu dikejar?');
+    expect(sent.user).toContain('Siapa yang perlu dihubungi lagi?');
     expect(await prisma.aiInteraction.count({ where: { type: 'REPORT_QA' } })).toBe(1);
 
     await ask('?').expect(400);

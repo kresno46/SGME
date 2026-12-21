@@ -106,9 +106,13 @@ export function peakWindow(counts: number[], span = 3, minTotal = 20) {
 const hh = (h: number) => `${String(h).padStart(2, '0')}.00`;
 export const hourRange = (w: { from: number; to: number }) => `${hh(w.from)}–${hh(w.to)}`;
 
+/** Bagian halaman yang memuat daftar di balik kalimat itu; dipakai dashboard untuk tautan "Lihat". */
+export type InsightTarget = 'follow' | 'unanswered' | 'claims' | 'reach';
+
 export interface Insight {
   tone: 'warn' | 'good' | 'info';
   text: string;
+  to?: InsightTarget;
 }
 
 export interface InsightInput {
@@ -185,12 +189,14 @@ export function buildInsights(i: InsightInput): Insight[] {
     if (c.notReplied >= 5 && c.noFollowUp / c.notReplied >= 0.5)
       out.push({
         tone: 'warn',
-        text: `${c.noFollowUp} dari ${c.notReplied} nomor yang tidak membalas belum pernah dikejar (${pct(c.noFollowUp / c.notReplied)}). Ini peluang tercepat.`,
+        text: `${c.noFollowUp} dari ${c.notReplied} nomor yang tidak membalas belum pernah dihubungi lagi (${pct(c.noFollowUp / c.notReplied)}). Ini peluang tercepat.`,
+        to: 'follow',
       });
     if (c.checked >= MIN_RATE_SAMPLE && c.notOnWhatsapp / c.checked >= 0.2)
       out.push({
         tone: 'warn',
         text: `${c.notOnWhatsapp} dari ${c.checked} nomor yang dicek tidak punya WhatsApp (${pct(c.notOnWhatsapp / c.checked)}). Periksa sumber daftar nomor.`,
+        to: 'reach',
       });
     if (c.waiting > 0)
       out.push({
@@ -203,6 +209,7 @@ export function buildInsights(i: InsightInput): Insight[] {
     out.push({
       tone: 'warn',
       text: `${i.totals.unanswered} chat menunggu balasan staf lebih dari 24 jam.`,
+      to: 'unanswered',
     });
 
   const med = i.totals.medianReplyMinutes;
@@ -222,6 +229,7 @@ export function buildInsights(i: InsightInput): Insight[] {
     out.push({
       tone: 'warn',
       text: `${i.claims} pesan staf berisi klaim terlarang (misalnya janji untung).`,
+      to: 'claims',
     });
 
   const inPeak = i.hours ? peakWindow(i.hours.inbound) : null;
